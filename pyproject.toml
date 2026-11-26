@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bess-arbitrage"
+version = "0.1.0"
+description = "Day-ahead arbitrage simulation of a battery in the DE-LU bidding zone (research project)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.26,<3",
+    "pandas>=2.2,<4",
+    "scipy>=1.11,<2",      # HiGHS LP/MILP solver via scipy.optimize.milp
+    "matplotlib>=3.8,<4",
+    "pyyaml>=6,<7",
+    "requests>=2.31,<3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "ruff>=0.6,<1"]
+notebooks = ["jupyter>=1.0"]
+
+[project.scripts]
+bess-arbitrage = "bess_arbitrage.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I"]
+ignore = ["B905"]

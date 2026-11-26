@@ -1,0 +1,81 @@
+# Data sources
+
+## Day-ahead prices DE-LU: ENTSO-E Transparency Platform
+
+| Item | Value |
+|---|---|
+| Data item | Day-ahead Prices [12.1.D], document type `A44` |
+| Area | DE-LU bidding zone, EIC `10Y1001A1001A82H` (exists since 2018-10-01) |
+| Endpoint | `https://web-api.tp.entsoe.eu/api` |
+| Request window | one local calendar year per request (`periodStart`/`periodEnd` in UTC, `yyyyMMddHHmm`) |
+| Unit | EUR/MWh (documents with another unit are rejected) |
+| Time stamps | UTC period start/end; positions counted in `resolution` steps (PT60M or PT15M) |
+| Curve type | A03: positions with the same price as the previous one may be omitted and are forward-filled |
+| Terms | ENTSO-E Transparency Platform terms and conditions. Raw data are not redistributed in this repository. |
+
+### Getting an API token
+
+1. Register (free) at <https://transparency.entsoe.eu/>.
+2. Request API access by e-mail to `transparency@entsoe.eu` with the subject "Restful API access" and the
+   account e-mail address in the body.
+3. Once access is granted, generate a token under "My Account Settings" -> "Web API Security Token".
+4. Put it into a local `.env` file (git-ignored), or export it as an environment variable:
+
+```bash
+cp .env.example .env
+```
+
+Then edit `.env` and set `ENTSOE_API_TOKEN=...`. The token is sent only as a request parameter. It is never written
+to logs, metadata or result files.
+
+### Download
+
+```bash
+bess-arbitrage download
+```
+
+The raw XML responses are stored unchanged in `data/raw/entsoe/entsoe_A44_DE-LU_<year>.xml`. Each file has a
+`.meta.json` sidecar with the request parameters (without the token), retrieval time and SHA-256 checksum. The
+current year is downloaded again on every run; `--refresh` re-downloads all years.
+
+## Manual CSV import (no token)
+
+Place one or more CSV files in `data/raw/manual/`, then run `bess-arbitrage build-data`.
+
+**Canonical format (recommended):**
+
+```
+timestamp_utc,price_eur_mwh,resolution_minutes
+2024-01-01T00:00:00Z,39.91,60
+2024-01-01T01:00:00Z,36.42,60
+```
+
+* `timestamp_utc`: start of the market time unit, ISO 8601 with a zone designator (naive times are rejected).
+* `price_eur_mwh`: day-ahead price in EUR/MWh.
+* `resolution_minutes` (optional): 15, 30 or 60. If missing, it is inferred from the spacing of the timestamps.
+
+**ENTSO-E website export (best effort):** a CSV with an `MTU ...` column (`dd.mm.yyyy HH:MM - dd.mm.yyyy HH:MM`,
+local time, optionally with `(CET)`/`(CEST)` markers) and a price column whose name states EUR/MWh. Ambiguous
+autumn hours are resolved from the row order. If parsing fails, convert the file to the canonical format.
+
+Files from other sources (for example SMARD or exchange data) can be used in the canonical format if their terms
+permit it. Record the source in the file name and check that the values are DE-LU day-ahead prices in EUR/MWh.
+
+## Validation performed by `build-data`
+
+* All time stamps converted to UTC; the market time zone (Europe/Berlin) defines delivery days only.
+* Expected intervals per local delivery day: 92 (spring DST), 96, 100 (autumn DST) quarter-hours.
+* Duplicates: identical values are dropped; different values at the same resolution stop the run.
+* Hourly and 15-minute data for the same quarter-hour: the native 15-minute value wins.
+* Gaps stay missing. Incomplete days are listed and excluded from the backtest for both strategies.
+* Prices outside the warning range (default -500 to 5000 EUR/MWh) are kept and counted.
+* The report `data/processed/prices_de_lu_grid.report.json` lists sources, checksums, gaps, conflicts, the
+  number of days per source resolution and the first day with native 15-minute prices.
+
+## Hourly vs 15-minute prices
+
+The DE-LU day-ahead auction moved from hourly to 15-minute market time units in autumn 2025. The code does not
+rely on that date: it reads the resolution of every ENTSO-E period (or the spacing of a CSV) and records the
+first complete day with native 15-minute prices. Before the switch, each hourly price is copied to its four
+quarter-hours. This keeps one common time axis but adds no information within the hour. Arbitrage values before
+and after the switch are therefore not fully comparable: 15-minute prices allow finer schedules.

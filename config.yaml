@@ -1,0 +1,67 @@
+# BESS Optimisation Germany (package bess_arbitrage) - Release 1 configuration.
+# Every assumption used in a run lives here; results/tables/run_metadata.json records the config used.
+# Units are given in the comments. Values marked "assumption" are modelling choices, not market data.
+
+market:
+  bidding_zone: DE-LU
+  eic_code: 10Y1001A1001A82H          # ENTSO-E area code of the DE-LU bidding zone
+  market_timezone: Europe/Berlin      # delivery days are defined in local market time
+  start_date: "2018-12-24"            # first local delivery day to load: one week before the evaluation start,
+                                      # so the D-7 forecast exists from the first evaluated day (DE-LU since 2018-10-01)
+  end_date: null                      # null = latest available delivery day
+
+data:
+  raw_dir: data/raw
+  processed_dir: data/processed
+  entsoe_api_url: https://web-api.tp.entsoe.eu/api
+  token_env_var: ENTSOE_API_TOKEN     # read from the environment or a local, git-ignored .env file
+  request_timeout_s: 120
+  grid_minutes: 15                    # common internal resolution; hourly prices are replicated (no new information)
+  min_year_coverage: 0.995            # share of delivery days with complete data for a year to count as "full"
+  price_warning_range_eur_mwh: [-500, 5000]   # values outside are kept but reported as warnings
+
+battery:                              # base configuration: 1 MW / 2 MWh
+  power_mw: 1.0                       # MW, max charge and discharge power (grid side)
+  energy_mwh: 2.0                     # MWh, nameplate energy content
+  eta_charge: 0.95                    # -, charging efficiency (assumption); round trip = eta_charge * eta_discharge
+  eta_discharge: 0.95                 # -, discharging efficiency (assumption) -> round trip 0.9025
+  soc_min_frac: 0.05                  # -, lower SoC limit as share of energy_mwh (assumption)
+  soc_max_frac: 0.95                  # -, upper SoC limit as share of energy_mwh (assumption)
+  soc_initial_frac: 0.5               # -, SoC at the start of every delivery day
+  soc_final_frac: 0.5                 # -, SoC required at the end of every delivery day (= initial: energy-neutral day)
+  degradation_eur_per_mwh: 10.0       # EUR per MWh discharged (assumption, see docs/methodology.md)
+  max_cycles_per_day: null            # equivalent full cycles per day (discharged MWh / energy_mwh); null = no limit
+  dt_hours: 0.25                      # h, length of one optimisation interval (must match grid_minutes)
+
+solver:
+  formulation: milp                   # milp = exact, no simultaneous charge/discharge; lp_approx = relaxation (flagged)
+  time_limit_s: 60                    # s per daily problem
+  mip_rel_gap: 0.0                    # 0 = prove optimality
+  simultaneous_tolerance_mw: 1.0e-6   # MW; both flows above this in one interval count as simultaneous
+
+forecast:
+  method: same_weekday_previous_week  # price of the same local market interval seven days earlier
+  created_local_time: "11:00"         # forecast timestamp on D-1 (before the 12:00 CET day-ahead gate closure)
+  publication_local_time: "13:00"     # conservative time on D-1 at which day-D auction prices are known
+
+backtest:
+  first_delivery_day: "2019-01-01"    # first evaluated delivery day (both strategies)
+
+splits:                               # chronological, by local delivery day; no shuffling
+  train: ["2019-01-01", "2022-12-31"]       # reserved for trained forecast models (the naive baseline has no parameters)
+  validation: ["2023-01-01", "2024-12-31"]  # model choice / sanity checks
+  test: ["2025-01-01", null]                # final out-of-sample evaluation; never used for choices
+
+metrics:
+  min_pf_net_eur_per_mw: 1.0          # capture rate shown only where perfect-foresight net value exceeds this
+
+sensitivities:
+  durations_h: [1, 2, 4]              # energy_mwh = power_mw * duration at unchanged power
+  round_trip_efficiency: [0.85, 0.88, 0.9025, 0.92]   # split evenly: eta_charge = eta_discharge = sqrt(RTE)
+  degradation_eur_per_mwh: [0, 5, 10, 20]
+  max_cycles_per_day: [null, 1.0]
+
+output:
+  figures_dir: results/figures
+  tables_dir: results/tables
+  dpi: 200
