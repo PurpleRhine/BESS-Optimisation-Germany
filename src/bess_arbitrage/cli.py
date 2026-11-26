@@ -52,12 +52,16 @@ def load_config(path: Path) -> dict:
         return yaml.safe_load(handle)
 
 
-def _git_commit(root: Path) -> str | None:
+def _git_state(root: Path) -> dict:
+    """Commit hash and whether tracked source files differed from it (results are reproducible only if not)."""
     try:
-        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True,
-                              check=True).stdout.strip()
+        commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True,
+                                check=True).stdout.strip()
+        changed = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no", "--", "src", "config.yaml"],
+                                 cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+        return {"git_commit": commit, "git_source_modified": bool(changed)}
     except (OSError, subprocess.CalledProcessError):
-        return None
+        return {"git_commit": None, "git_source_modified": None}
 
 
 def _battery_label(battery: BatteryConfig) -> str:
@@ -75,7 +79,7 @@ def write_metadata(config: dict, root: Path, extra: dict) -> None:
     report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.exists() else {}
     metadata = {
         "run_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "git_commit": _git_commit(root),
+        **_git_state(root),
         "python": platform.python_version(), "pandas": pd.__version__, "scipy": scipy.__version__,
         "config": config,
         "data_sources": report.get("sources", []),
