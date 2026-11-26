@@ -1,0 +1,157 @@
+{
+  "run_utc": "2026-11-26T23:30:23+00:00",
+  "git_commit": "93bc8f86b684e2864b6d1c0da3ea33deec1daf00",
+  "git_source_modified": false,
+  "python": "3.13.18",
+  "pandas": "3.0.5",
+  "scipy": "1.18.1",
+  "config": {
+    "market": {
+      "bidding_zone": "DE-LU",
+      "eic_code": "10Y1001A1001A82H",
+      "market_timezone": "Europe/Berlin",
+      "start_date": "2018-12-24",
+      "end_date": null
+    },
+    "data": {
+      "source": "smard",
+      "raw_dir": "data/raw",
+      "processed_dir": "data/processed",
+      "smard_base_url": "https://www.smard.de/app/chart_data",
+      "smard_filter": 4169,
+      "smard_region": "DE",
+      "energy_charts_url": "https://api.energy-charts.info/price",
+      "crosscheck_days": [
+        "2019-01-15",
+        "2020-04-21",
+        "2021-03-28",
+        "2021-10-31",
+        "2022-08-29",
+        "2023-07-02",
+        "2024-03-31",
+        "2024-10-27",
+        "2025-05-11",
+        "2025-09-30",
+        "2025-10-01",
+        "2025-10-26",
+        "2026-03-29",
+        "2026-06-15"
+      ],
+      "entsoe_api_url": "https://web-api.tp.entsoe.eu/api",
+      "token_env_var": "ENTSOE_API_TOKEN",
+      "request_timeout_s": 120,
+      "grid_minutes": 15,
+      "min_year_coverage": 0.995,
+      "price_warning_range_eur_mwh": [
+        -500,
+        5000
+      ]
+    },
+    "battery": {
+      "power_mw": 1.0,
+      "energy_mwh": 2.0,
+      "eta_charge": 0.95,
+      "eta_discharge": 0.95,
+      "soc_min_frac": 0.05,
+      "soc_max_frac": 0.95,
+      "soc_initial_frac": 0.5,
+      "soc_final_frac": 0.5,
+      "degradation_eur_per_mwh": 10.0,
+      "max_cycles_per_day": null,
+      "dt_hours": 0.25
+    },
+    "solver": {
+      "formulation": "milp",
+      "time_limit_s": 60,
+      "mip_rel_gap": 0.0,
+      "simultaneous_tolerance_mw": 1e-06
+    },
+    "forecast": {
+      "method": "same_weekday_previous_week",
+      "created_local_time": "11:00",
+      "publication_local_time": "13:00"
+    },
+    "backtest": {
+      "first_delivery_day": "2019-01-01"
+    },
+    "splits": {
+      "train": [
+        "2019-01-01",
+        "2022-12-31"
+      ],
+      "validation": [
+        "2023-01-01",
+        "2024-12-31"
+      ],
+      "test": [
+        "2025-01-01",
+        null
+      ]
+    },
+    "metrics": {
+      "min_pf_net_eur_per_mw": 1.0
+    },
+    "sensitivities": {
+      "durations_h": [
+        1,
+        2,
+        4
+      ],
+      "round_trip_efficiency": [
+        0.85,
+        0.88,
+        0.9025,
+        0.92
+      ],
+      "degradation_eur_per_mwh": [
+        0,
+        5,
+        10,
+        20
+      ],
+      "max_cycles_per_day": [
+        null,
+        1.0
+      ]
+    },
+    "output": {
+      "figures_dir": "results/figures",
+      "tables_dir": "results/tables",
+      "dpi": 200
+    }
+  },
+  "data_sources": [
+    {
+      "file": "data/raw/smard",
+      "kind": "smard_json",
+      "files": 415,
+      "rows": 278592,
+      "sha256_of_file_checksums": "3237767ae046ab5f201142ebe5263591c521a6b7985b25cf49225b64a08c7895"
+    }
+  ],
+  "data_first_interval_utc": "2018-12-23 23:00:00+00:00",
+  "data_last_interval_utc": "2026-11-27 22:45:00+00:00",
+  "battery": {
+    "power_mw": 1.0,
+    "energy_mwh": 2.0,
+    "eta_charge": 0.95,
+    "eta_discharge": 0.95,
+    "soc_min_frac": 0.05,
+    "soc_max_frac": 0.95,
+    "soc_initial_frac": 0.5,
+    "soc_final_frac": 0.5,
+    "degradation_eur_per_mwh": 10.0,
+    "max_cycles_per_day": null,
+    "dt_hours": 0.25
+  },
+  "solver": {
+    "formulation": "milp",
+    "time_limit_s": 60,
+    "mip_rel_gap": 0.0,
+    "simultaneous_tolerance_mw": 1e-06
+  },
+  "evaluated_days": 2887,
+  "excluded_days": 1,
+  "example_day": "2026-02-26",
+  "lp_relaxation_exact_days": 2872
+}

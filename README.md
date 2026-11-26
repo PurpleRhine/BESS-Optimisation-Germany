@@ -1,54 +1,52 @@
 # BESS Optimisation Germany: day-ahead arbitrage of a battery in DE-LU
 
-How much gross value would a 1 MW / 2 MWh battery have earned from day-ahead arbitrage in the German-Luxembourg
-bidding zone, and which share of a perfect-foresight benchmark can a strictly causal price forecast capture
-under the same technical assumptions?
+How much value would a 1 MW / 2 MWh battery have earned from day-ahead arbitrage in the German-Luxembourg bidding
+zone, and which share of a perfect-foresight benchmark can a strictly causal price forecast capture under the same
+technical assumptions?
 
 > **Simulation, not realised revenue.** All values are modelled from historical day-ahead prices under the
 > assumptions in [`config.yaml`](config.yaml). They are not the turnover of a real installation and not an
-> investment case. **Perfect foresight is an upper bound** that no trader can reach; costs such as grid fees,
-> trading fees, balancing and capital are not modelled ([limitations](docs/limitations.md)).
+> investment case. **Perfect foresight is an upper bound** that no trader can reach. Grid fees, trading fees,
+> balancing costs and capital costs are not modelled ([limitations](docs/limitations.md)).
 
 ## Key results
 
-**Not yet computed.** The ENTSO-E price data have not been downloaded in this repository yet (an API token is
-required, see below). No revenue, capture rate or chart is reported until a reproducible run with real data
-exists. After a run, the results are in `results/tables/` and `results/figures/`, together with
-`results/tables/run_metadata.json` (configuration, data checksums, software versions, git commit).
+Base case: 1 MW / 2 MWh, round-trip efficiency 90.25 %, degradation cost 10 EUR per MWh discharged, one optimisation
+per delivery day with the SoC at 50 % at the start and end of every day. Full calendar years 2019-2025 (2,557
+delivery days). Prices: SMARD.de, retrieved 2026-11-26.
 
-<!-- After the first real run: add 2-3 key results here, each with data vintage and configuration. -->
+* **Upper bound.** With perfect foresight the battery would have earned a mean net value of **49.0 thousand EUR per
+  MW and year**. Annual values range from 8.4 thousand (2019) to 104.6 thousand (2022), driven by the price spreads
+  of each year.
+* **Forecast strategy.** Bidding with the naive forecast (same quarter-hour one week earlier) yields
+  **37.4 thousand EUR per MW and year**, i.e. a **capture rate of 76 %** of the upper bound. The capture rate rises from
+  36 % (2019) to 81 % (2025). In low-spread years the degradation cost consumes a large part of the small
+  arbitrage margin, and forecast errors weigh more.
+* **Sensitivities.** Storage duration matters most: at 1 MW, a 4-hour battery reaches 77.9 thousand EUR per MW and year
+  (perfect foresight), against 26.7 thousand for 1 hour. Degradation cost (0 to 20 EUR/MWh) moves the 2-hour value
+  from 60.1 to 40.7 thousand; round-trip efficiency (85 % to 92 %) from 43.1 to 51.0 thousand.
+
+![Annual net value](results/figures/01_annual_net_value.png)
+
+Reproduced from one run of `bess-arbitrage all`; configuration, data checksums, software versions and the git commit
+are in [`results/tables/run_metadata.json`](results/tables/run_metadata.json).
 
 ## How to reproduce
 
-Python 3.11 or newer.
+Python 3.11 or newer. No registration or token is needed for the default data source.
 
 ```bash
 pip install -e ".[dev]"
 ```
 
 ```bash
-cp .env.example .env
-```
-
-Edit `.env` and set `ENTSOE_API_TOKEN` (see [data sources](docs/data_sources.md) for how to get a token). Then:
-
-```bash
 bess-arbitrage all
 ```
 
-This runs `download` (ENTSO-E), `build-data` (validated UTC price grid), `backtest` (base case, tables and
-figures 1-4) and `sensitivity` (sensitivity table and figure 5). The steps can also be run one at a time:
-
-```bash
-bess-arbitrage backtest
-```
-
-**Without a token:** put a CSV with DE-LU day-ahead prices into `data/raw/manual/` (format in
-[data sources](docs/data_sources.md)), then run:
-
-```bash
-bess-arbitrage build-data
-```
+This runs `download` (SMARD), `build-data` (validated UTC price grid), `crosscheck` (comparison with
+Energy-Charts), `backtest` (base case, tables and figures 1-4) and `sensitivity` (table and figure 5). The download
+takes a few minutes (about 415 weekly files); the base backtest and the sensitivity runs take about 40 seconds and
+10 minutes respectively on a standard cloud machine. Single steps:
 
 ```bash
 bess-arbitrage backtest
@@ -64,24 +62,29 @@ pytest
 ruff check .
 ```
 
+To use ENTSO-E instead of SMARD, set `data.source: entsoe` in `config.yaml` and provide `ENTSOE_API_TOKEN` in a
+local, git-ignored `.env` file (see [data sources](docs/data_sources.md)).
+
 ## Data
 
 | | |
 |---|---|
-| Source | ENTSO-E Transparency Platform, Day-ahead Prices [12.1.D] (`A44`), area DE-LU (`10Y1001A1001A82H`) |
-| Period | delivery days from 2019-01-01 (one extra week from 2018-12-24 feeds the first forecasts) |
-| Frequency | hourly until autumn 2025, then 15 minutes; detected from the data, common 15-minute grid internally |
+| Source | Bundesnetzagentur, SMARD.de, "Marktpreis Deutschland/Luxemburg" (day-ahead), licence CC BY 4.0 |
+| Period | delivery days 2019-01-01 to 2026-11-27 (one extra week from 2018-12-24 feeds the first forecasts) |
+| Frequency | hourly until 2025-09-30, 15 minutes from 2025-10-01; detected from the data, common 15-minute grid internally |
 | Time | internal UTC axis; delivery days and charts in Europe/Berlin |
-| Token | environment variable `ENTSOE_API_TOKEN` or a local, git-ignored `.env` |
-| Raw data | stored unchanged in `data/raw/` with checksums; not committed |
+| Validation | 2,896 delivery days in the window, all with the expected 92/96/100 quarter-hours except 2026-11-21 (not published by SMARD at retrieval, excluded for both strategies) |
+| Cross-check | identical to Energy-Charts (Fraunhofer ISE) on 14 sample days incl. all DST switches and the 15-minute transition: 624 prices, maximum difference 0.00 EUR/MWh ([table](results/tables/source_crosscheck.csv)) |
+| Alternative | ENTSO-E Transparency Platform (API token) or a manual CSV, see [data sources](docs/data_sources.md) |
 
 Hourly prices are copied to their four quarter-hours. This keeps one time axis but creates no intra-hour
-information. The current year is marked YTD and is never shown as a full year.
+information, so values before and after October 2025 are not fully comparable. 2026 is year-to-date (330 delivery
+days) and is never shown as a full year. Raw files are stored unchanged in `data/raw/` and are not committed.
 
 ## Model and revenue definition
 
-Linear daily optimisation per delivery day with binary charge/discharge modes (HiGHS via SciPy). Full equations
-and units are in [methodology](docs/methodology.md).
+Linear daily optimisation per delivery day with binary charge/discharge modes, solved with HiGHS via SciPy. Full
+equations and units are in [methodology](docs/methodology.md).
 
 | Parameter (base case) | Value |
 |---|---|
@@ -90,15 +93,15 @@ and units are in [methodology](docs/methodology.md).
 | SoC limits | 5-95 % of nameplate energy |
 | SoC at start and end of every day | 50 % (energy-neutral days, no free energy at midnight) |
 | Degradation cost | 10 EUR per MWh discharged (assumption) |
-| Cycle limit | none (optional) |
+| Cycle limit | none (1 cycle per day as a sensitivity) |
 
 * gross market value = sum of price x (discharge - charge) x interval length
 * degradation cost = degradation rate x discharged energy
 * net value = gross - degradation, reported per MW
 
-Simultaneous charging and discharging is excluded by binary modes. The LP relaxation is solved first and accepted
-only if it has no simultaneous flows, in which case it is provably optimal for the MILP. Non-optimal solver
-status stops the run; no revenue is reported for such a day.
+Simultaneous charging and discharging is excluded by binary modes. The LP relaxation is solved first and accepted only
+if it has no simultaneous flows, in which case it is provably optimal for the MILP. In the base run this held on
+2,872 of 2,887 days. On the remaining 15 days the MILP was solved. A non-optimal solver status stops the run.
 
 ## Forecast timing and leakage protection
 
@@ -111,42 +114,67 @@ status stops the run; no revenue is reported for such a day.
 | Evaluation | schedule optimised on the forecast, valued at realised prices |
 | Splits | chronological: train 2019-2022, validation 2023-2024, test 2025 onward; no shuffling |
 
-Both strategies use the same delivery days, battery, solver and SoC boundary. Days without complete actual or
-forecast prices are excluded for both and listed in `results/tables/excluded_days.csv`.
+Both strategies use the same 2,887 delivery days, battery, solver and SoC boundary. On every one of these days the
+perfect-foresight value is at least the forecast value, as it must be.
 
 ## Results, sensitivities and uncertainty
 
-**Not yet computed.** A run produces:
+**By chronological split** (net value in thousand EUR per MW, summed over the period):
 
-| Output | Content |
-|---|---|
-| `results/figures/01_annual_net_value.png` | net value per MW and year, perfect foresight vs forecast; YTD hatched |
-| `results/figures/02_capture_rate.png` | capture rate per year where interpretable |
-| `results/figures/03_example_day.png` | prices, charge/discharge power and SoC on a median test-period day |
-| `results/figures/04_price_profiles.png` | descriptive mean price profiles by hour and month |
-| `results/figures/05_sensitivity_duration_degradation.png` | net value by storage duration and degradation cost |
-| `results/tables/annual_summary.csv`, `split_summary.csv` | gross, degradation, net per MW; capture rate; value gap |
-| `results/tables/forecast_metrics.csv` | MAE, RMSE, bias, daily-spread error by split and year |
-| `results/tables/sensitivity_summary.csv` | duration, efficiency, degradation, cycle limit |
+| Split | Days | Perfect foresight | Forecast | Capture rate | Value gap, EUR/MW/day |
+|---|---|---|---|---|---|
+| Train 2019-2022 | 1,461 | 160.8 | 115.9 | 72 % | 30.8 |
+| Validation 2023-2024 | 731 | 110.2 | 87.6 | 79 % | 31.0 |
+| Test 2025-2026 YTD | 695 | 159.2 | 128.6 | 81 % | 44.0 |
+| All days | 2,887 | 430.3 | 332.1 | 77 % | 34.0 |
 
-The capture rate is shown only where the perfect-foresight net value is clearly positive. The value gap per MW and
-day is always reported.
+![Capture rate](results/figures/02_capture_rate.png)
+
+**Forecast errors** of the D-7 baseline (EUR/MWh): MAE 33.2 in validation and 39.1 in test. The error of the daily
+max-min spread is 44.1 in validation and 69.8 in test. The spread error grows with more volatile prices and the
+15-minute products. It matters more for arbitrage than the level error ([table](results/tables/forecast_metrics.csv)).
+
+![Example day](results/figures/03_example_day.png)
+
+*Median test-period day (2026-02-26). The D-7 forecast misses the midday solar dip, so the forecast strategy does not
+charge at the cheapest hours.*
+
+**Sensitivities** (mean net value, thousand EUR per MW and full year 2019-2025; [table](results/tables/sensitivity_summary.csv)):
+
+| Variant | Perfect foresight | Forecast | Capture rate |
+|---|---|---|---|
+| Base: 2 h, RTE 90.25 %, 10 EUR/MWh, no cycle limit | 49.0 | 37.4 | 76 % |
+| Duration 1 h / 4 h | 26.7 / 77.9 | 19.9 / 59.6 | 75 % / 76 % |
+| Degradation 0 / 20 EUR/MWh | 60.1 / 40.7 | 48.1 / 29.0 | 80 % / 71 % |
+| Round-trip efficiency 85 % / 92 % | 43.1 / 51.0 | 31.4 / 39.5 | 73 % / 77 % |
+| Cycle limit 1 per day | 42.1 | 31.0 | 74 % |
+
+![Sensitivity](results/figures/05_sensitivity_duration_degradation.png)
+
+**Uncertainty.** The results are deterministic for the given data and assumptions; they carry no statistical
+confidence interval. The main uncertainties are the assumptions themselves (degradation cost, efficiency, the
+day-boundary convention), the price-taker assumption and the choice of years. The year-to-year range (8.4 to 104.6
+thousand EUR per MW) is far wider than any parameter sensitivity, so a single mean value should not be read as a
+typical year.
+
+![Price profiles](results/figures/04_price_profiles.png)
+
+*Descriptive mean prices by hour and month. No causal interpretation.*
 
 ## Limitations and what is not modelled
 
-Price-taker assumption, execution at clearing prices, day-ahead only (no intraday, FCR or aFRR), no grid fees,
-taxes, trading or balancing costs, constant efficiencies and a linear degradation proxy. Details:
-[limitations](docs/limitations.md). Intraday and FCR are planned for a later release, but only with one joint
-model of shared battery capacity and the respective market rules. They will not be added on top of
-day-ahead values.
+Price-taker assumption, execution at clearing prices, day-ahead only (no intraday, FCR or aFRR), no grid fees, taxes,
+trading or balancing costs, constant efficiencies and a linear degradation proxy. Details:
+[limitations](docs/limitations.md). Intraday and FCR are planned for a later release. They will be modelled jointly
+with shared battery capacity and the respective market rules, and will not be added on top of day-ahead values.
 
 ## Repository structure
 
 ```
 bess-optimisation-germany/
-├── config.yaml                 all assumptions (battery, solver, timing, splits, sensitivities)
+├── config.yaml                 all assumptions (data source, battery, solver, timing, splits, sensitivities)
 ├── src/bess_arbitrage/
-│   ├── data.py                 ENTSO-E download, CSV import, validation, UTC grid
+│   ├── data.py                 SMARD and ENTSO-E download, CSV import, validation, UTC grid, cross-check
 │   ├── battery.py              validated BatteryConfig
 │   ├── optimize.py             daily LP/MILP (HiGHS), solver checks, schedule valuation
 │   ├── forecast.py             D-7 baseline with creation time stamps and leakage check
@@ -160,5 +188,6 @@ bess-optimisation-germany/
 └── results/                    figures and compact tables from the latest run
 ```
 
-The code is under the MIT licence ([LICENSE](LICENSE)). The licence does not cover market data: ENTSO-E data are
-subject to the ENTSO-E Transparency Platform terms and are not redistributed here.
+The code is under the MIT licence ([LICENSE](LICENSE)). The licence does not cover market data: SMARD data are
+published by the Bundesnetzagentur under CC BY 4.0, and ENTSO-E data are subject to the ENTSO-E Transparency Platform
+terms. Raw data are not redistributed here.
