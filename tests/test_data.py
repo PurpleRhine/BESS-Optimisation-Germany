@@ -107,3 +107,31 @@ def test_year_coverage_marks_ytd():
     coverage = year_coverage(days, 0.995)
     assert coverage.loc[2024, "status"] == "full"
     assert coverage.loc[2025, "status"] == "ytd"
+
+
+def smard_chunk(start_utc: str, values: list[float | None]) -> bytes:
+    """SYNTHETIC SMARD quarter-hour chunk: consecutive 15-minute values from ``start_utc``."""
+    import json
+
+    start_ms = int(pd.Timestamp(start_utc).timestamp() * 1000)
+    series = [[start_ms + i * 900_000, v] for i, v in enumerate(values)]
+    return json.dumps({"meta_data": {"version": 1}, "series": series}).encode()
+
+
+def test_smard_hourly_day_is_detected_and_collapsed():
+    from bess_arbitrage.data import parse_smard_chunk, smard_records
+
+    hourly = [float(h) for h in range(24) for _ in range(4)]            # each hour repeated four times
+    frame = smard_records(parse_smard_chunk(smard_chunk("2024-06-14T22:00Z", hourly)), "Europe/Berlin")
+    assert len(frame) == 24
+    assert (frame["resolution_min"] == 60).all()
+    assert frame["price_eur_mwh"].tolist() == [float(h) for h in range(24)]
+
+
+def test_smard_quarter_hour_day_keeps_15_minutes_and_drops_nulls():
+    from bess_arbitrage.data import parse_smard_chunk, smard_records
+
+    values = [float(i) for i in range(96)] + [None] * 4                 # next day not yet published
+    frame = smard_records(parse_smard_chunk(smard_chunk("2025-10-04T22:00Z", values)), "Europe/Berlin")
+    assert len(frame) == 96
+    assert (frame["resolution_min"] == 15).all()

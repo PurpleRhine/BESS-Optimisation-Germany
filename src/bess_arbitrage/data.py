@@ -215,6 +215,120 @@ def download_entsoe(config: dict, root: Path, refresh: bool = False) -> list[Pat
     return paths
 
 
+# --------------------------------------------------------------------------------------------- SMARD
+
+SMARD_TERMS = "Bundesnetzagentur | SMARD.de, licence CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)"
+
+
+def _get_json_bytes(url: str, timeout: float) -> bytes:
+    try:
+        response = requests.get(url, timeout=timeout)
+    except requests.RequestException as error:
+        raise DataUnavailableError(f"Request failed: {url}: {error}") from error
+    if response.status_code != 200:
+        raise DataUnavailableError(f"HTTP {response.status_code} for {url}")
+    return response.content
+
+
+def download_smard(config: dict, root: Path, refresh: bool = False) -> list[Path]:
+    """Download SMARD day-ahead prices (quarter-hour series) as weekly JSON chunks, stored unchanged.
+
+    SMARD publishes one file per week (Monday 00:00 local time). Existing files are reused, except the two most
+    recent weeks, which are always downloaded again because they may still be incomplete.
+    """
+    data_cfg, market = config["data"], config["market"]
+    base = f"{data_cfg['smard_base_url']}/{data_cfg['smard_filter']}/{data_cfg['smard_region']}"
+    timeout = data_cfg["request_timeout_s"]
+    index = json.loads(_get_json_bytes(f"{base}/index_quarterhour.json", timeout))["timestamps"]
+    first_needed = _local_midnight_utc(market["start_date"], market["market_timezone"]) - pd.Timedelta(days=7)
+    raw_dir = root / data_cfg["raw_dir"] / "smard"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    wanted = [ts for ts in index if pd.Timestamp(ts, unit="ms", tz="UTC") >= first_needed]
+    paths = []
+    for position, ts in enumerate(wanted):
+        path = raw_dir / f"{data_cfg['smard_filter']}_{data_cfg['smard_region']}_quarterhour_{ts}.json"
+        recent = position >= len(wanted) - 2
+        if refresh or recent or not path.exists():
+            path.write_bytes(_get_json_bytes(
+                f"{base}/{data_cfg['smard_filter']}_{data_cfg['smard_region']}_quarterhour_{ts}.json", timeout))
+        paths.append(path)
+    meta = {"source": "SMARD.de (Bundesnetzagentur), Grosshandelspreise, Marktpreis Deutschland/Luxemburg, "
+                      f"filter {data_cfg['smard_filter']}, quarter-hour series",
+            "url_pattern": f"{base}/{data_cfg['smard_filter']}_{data_cfg['smard_region']}_quarterhour_<timestamp>.json",
+            "unit": "EUR/MWh (documented by SMARD; not stated in the API response)",
+            "retrieved_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "files": len(paths), "terms": SMARD_TERMS}
+    (raw_dir / "download.meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return paths
+
+
+def parse_smard_chunk(content: bytes) -> pd.DataFrame:
+    """One SMARD JSON chunk -> quarter-hour records (``null`` values, i.e. future intervals, are dropped)."""
+    payload = json.loads(content)
+    series = payload.get("series")
+    if series is None:
+        raise DataValidationError("SMARD file without a 'series' field")
+    frame = pd.DataFrame(series, columns=["ms", "price_eur_mwh"]).dropna()
+    return pd.DataFrame({"start_utc": pd.to_datetime(frame["ms"], unit="ms", utc=True),
+                         "price_eur_mwh": frame["price_eur_mwh"].astype(float), "resolution_min": 15, "series": 0})
+
+
+def smard_records(quarter_hours: pd.DataFrame, tz: str) -> pd.DataFrame:
+    """Restore the original market time unit of each delivery day from SMARD's quarter-hour series.
+
+    Before the 15-minute day-ahead auction, SMARD repeats each hourly price for its four quarter-hours. A delivery
+    day whose quarter-hours are constant within every hour is therefore treated as an hourly day and returned as
+    hourly records (resolution 60); all other days keep resolution 15. This decision is made from the data, day by
+    day, not from a fixed switch date.
+    """
+    frame = quarter_hours.drop_duplicates("start_utc").sort_values("start_utc").reset_index(drop=True)
+    frame["day"] = frame["start_utc"].dt.tz_convert(tz).dt.date
+    frame["hour"] = frame["start_utc"].dt.floor("h")
+    per_hour = frame.groupby(["day", "hour"])["price_eur_mwh"].agg(["nunique", "size"])
+    constant = (per_hour["nunique"] == 1).groupby(level="day").all()
+    full_hours = (per_hour["size"] == 4).groupby(level="day").all()
+    hourly_day = constant & full_hours
+    is_hourly = frame["day"].map(hourly_day).fillna(False).astype(bool)
+    hourly = frame[is_hourly & (frame["start_utc"] == frame["hour"])].assign(resolution_min=60)
+    quarter = frame[~is_hourly]
+    return pd.concat([hourly, quarter])[["start_utc", "price_eur_mwh", "resolution_min", "series"]] \
+        .sort_values("start_utc").reset_index(drop=True)
+
+
+def energy_charts_day(day: str, config: dict) -> pd.Series:
+    """Day-ahead prices of one local delivery day from Energy-Charts (Fraunhofer ISE), UTC index, EUR/MWh."""
+    url = config["data"]["energy_charts_url"]
+    try:
+        response = requests.get(url, params={"bzn": config["market"]["bidding_zone"], "start": day, "end": day},
+                                timeout=config["data"]["request_timeout_s"])
+        response.raise_for_status()
+    except requests.RequestException as error:
+        raise DataUnavailableError(f"Energy-Charts request for {day} failed: {error}") from error
+    payload = response.json()
+    if "EUR" not in str(payload.get("unit", "")) or "MWh" not in str(payload.get("unit", "")):
+        raise DataValidationError(f"Energy-Charts unit {payload.get('unit')!r} is not EUR/MWh")
+    index = pd.to_datetime(payload["unix_seconds"], unit="s", utc=True)
+    return pd.Series(payload["price"], index=index, dtype=float, name="energy_charts")
+
+
+def crosscheck_energy_charts(grid: pd.DataFrame, config: dict) -> pd.DataFrame:
+    """Compare the processed grid with Energy-Charts on the configured sample days.
+
+    Energy-Charts states SMARD as its source, so agreement checks this project's parsing, time-zone and DST
+    handling, not the underlying data independently. Comparison at Energy-Charts' native time steps.
+    """
+    rows = []
+    for day in config["data"]["crosscheck_days"]:
+        reference = energy_charts_day(day, config)
+        ours = grid["price_eur_mwh"].reindex(reference.index)
+        diff = (ours - reference).abs()
+        step = int((reference.index[1] - reference.index[0]).total_seconds() / 60) if len(reference) > 1 else None
+        rows.append({"delivery_day": day, "energy_charts_points": len(reference), "step_minutes": step,
+                     "matched_points": int(ours.notna().sum()), "max_abs_diff_eur_mwh": float(diff.max()),
+                     "mean_abs_diff_eur_mwh": float(diff.mean())})
+    return pd.DataFrame(rows)
+
+
 # --------------------------------------------------------------------------------------------- CSV import
 
 def _parse_canonical_csv(frame: pd.DataFrame) -> pd.DataFrame:
@@ -422,34 +536,47 @@ def collect_records(config: dict, root: Path) -> tuple[pd.DataFrame, list[dict[s
     """Read every raw source present: ENTSO-E XML files and manual CSVs in data/raw/manual/."""
     raw_dir = root / config["data"]["raw_dir"]
     tz, eic = config["market"]["market_timezone"], config["market"]["eic_code"]
+    source = config["data"].get("source", "entsoe")
+    if source not in ("smard", "entsoe", "manual"):
+        raise ValueError(f"data.source must be smard, entsoe or manual, got {source!r}")
     frames, sources = [], []
-    for path in sorted((raw_dir / "entsoe").glob("*.xml")):
+    if source == "smard":
+        chunks = sorted((raw_dir / "smard").glob("*_quarterhour_*.json"))
+        if chunks:
+            quarter_hours = pd.concat([parse_smard_chunk(p.read_bytes()) for p in chunks], ignore_index=True)
+            frames.append(smard_records(quarter_hours, tz))
+            sources.append({"file": str((raw_dir / "smard").relative_to(root)), "kind": "smard_json",
+                            "files": len(chunks), "rows": len(quarter_hours),
+                            "sha256_of_file_checksums": hashlib.sha256(
+                                "".join(file_sha256(p) for p in chunks).encode()).hexdigest()})
+    for path in (sorted((raw_dir / "entsoe").glob("*.xml")) if source == "entsoe" else []):
         frame = parse_entsoe_xml(path.read_bytes(), expected_eic=eic)
         frames.append(frame.assign(series=frame["series"].astype(int) + 1000 * len(frames)))
         sources.append({"file": str(path.relative_to(root)), "kind": "entsoe_xml", "rows": len(frame),
                         "sha256": file_sha256(path)})
-    for path in sorted((raw_dir / "manual").glob("*.csv")):
+    for path in (sorted((raw_dir / "manual").glob("*.csv")) if source == "manual" else []):
         frame = parse_price_csv(path, tz)
         frames.append(frame.assign(series=1000 * len(frames)))
         sources.append({"file": str(path.relative_to(root)), "kind": "manual_csv", "rows": len(frame),
                         "dropped_rows": frame.attrs.get("dropped_rows", 0), "sha256": file_sha256(path)})
     if not frames:
         raise DataUnavailableError(
-            f"No raw price files found in {raw_dir / 'entsoe'} or {raw_dir / 'manual'}.\n"
-            "Run 'bess-arbitrage download' (needs an ENTSO-E token) or place a CSV in data/raw/manual/.\n"
-            "See docs/data_sources.md.")
+            f"No raw price files for data.source={source!r} in {raw_dir}.\n"
+            "Run 'bess-arbitrage download' (smard: no token; entsoe: needs ENTSOE_API_TOKEN) or set "
+            "data.source: manual and place a CSV in data/raw/manual/. See docs/data_sources.md.")
     return pd.concat(frames, ignore_index=True), sources
 
 
 def build_processed_prices(config: dict, root: Path) -> tuple[pd.DataFrame, ValidationReport]:
     """Raw files -> validated grid, restricted to the configured delivery-day window, saved to data/processed."""
     records, sources = collect_records(config, root)
-    grid, report = build_price_grid(records, config)
     tz = config["market"]["market_timezone"]
     start = _local_midnight_utc(config["market"]["start_date"], tz)
     end_date = config["market"]["end_date"]
-    end = _local_midnight_utc(pd.Timestamp(end_date) + pd.Timedelta(days=1), tz) if end_date else None
-    grid = grid.loc[start:end - pd.Timedelta(minutes=1) if end is not None else None]
+    keep = records["start_utc"] >= start
+    if end_date:
+        keep &= records["start_utc"] < _local_midnight_utc(pd.Timestamp(end_date) + pd.Timedelta(days=1), tz)
+    grid, report = build_price_grid(records[keep].reset_index(drop=True), config)   # report covers the window
     report.sources = sources
     out = root / config["data"]["processed_dir"]
     out.mkdir(parents=True, exist_ok=True)

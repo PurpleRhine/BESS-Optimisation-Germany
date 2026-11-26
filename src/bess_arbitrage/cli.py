@@ -1,10 +1,11 @@
 """Command-line interface.
 
-    bess-arbitrage download [--refresh]   ENTSO-E download into data/raw/entsoe (needs ENTSOE_API_TOKEN)
-    bess-arbitrage build-data             raw XML / manual CSV -> validated UTC grid in data/processed
+    bess-arbitrage download [--refresh]   download raw prices for data.source (smard: no token; entsoe: token)
+    bess-arbitrage build-data             raw files -> validated UTC grid in data/processed
+    bess-arbitrage crosscheck             compare the grid with Energy-Charts on sample days
     bess-arbitrage backtest               base configuration -> tables and figures 1-4
     bess-arbitrage sensitivity            sensitivity runs -> table and figure 5
-    bess-arbitrage all                    build-data, backtest, sensitivity (download first if a token is set)
+    bess-arbitrage all                    download, build-data, crosscheck, backtest, sensitivity
 
 Every result file is produced from one reproducible run; results/tables/run_metadata.json records the
 configuration, data checksums, software versions and the git commit.
@@ -34,8 +35,10 @@ from .battery import BatteryConfig  # noqa: E402
 from .data import (  # noqa: E402
     DataUnavailableError,
     build_processed_prices,
+    crosscheck_energy_charts,
     delivery_day_table,
     download_entsoe,
+    download_smard,
     load_processed_prices,
     year_coverage,
 )
@@ -208,7 +211,7 @@ def command_sensitivity(config: dict, root: Path, years: list[int] | None = None
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="bess-arbitrage", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["download", "build-data", "backtest", "sensitivity", "all"])
+    parser.add_argument("command", choices=["download", "build-data", "crosscheck", "backtest", "sensitivity", "all"])
     parser.add_argument("--config", default="config.yaml", type=Path)
     parser.add_argument("--root", default=".", type=Path, help="project root (data/ and results/ live here)")
     parser.add_argument("--refresh", action="store_true", help="re-download existing raw files")
@@ -216,11 +219,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = args.root.resolve()
     config = load_config(root / args.config if not args.config.is_absolute() else args.config)
+    plots.set_data_source(config["data"].get("source", "entsoe"))
     try:
         if args.command in ("download", "all"):
             try:
-                paths = download_entsoe(config, root, refresh=args.refresh)
-                print(f"download: {len(paths)} yearly files in {root / config['data']['raw_dir'] / 'entsoe'}")
+                source = config["data"].get("source", "entsoe")
+                if source == "smard":
+                    paths = download_smard(config, root, refresh=args.refresh)
+                elif source == "entsoe":
+                    paths = download_entsoe(config, root, refresh=args.refresh)
+                else:
+                    paths = []
+                print(f"download ({source}): {len(paths)} raw files in {root / config['data']['raw_dir']}")
             except DataUnavailableError as error:
                 if args.command == "download":
                     raise
@@ -230,6 +240,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"build-data: {report.intervals} intervals, {report.missing_intervals} missing, "
                   f"{len(report.incomplete_days)} incomplete days, first native 15-min day: "
                   f"{report.first_full_15min_day}")
+        if args.command in ("crosscheck", "all"):
+            table = crosscheck_energy_charts(load_processed_prices(config, root), config)
+            tables = root / config["output"]["tables_dir"]
+            tables.mkdir(parents=True, exist_ok=True)
+            table.to_csv(tables / "source_crosscheck.csv", index=False, float_format="%.4f")
+            print(f"crosscheck: max abs difference {table['max_abs_diff_eur_mwh'].max():.4f} EUR/MWh "
+                  f"over {table['matched_points'].sum()} points on {len(table)} days")
         if args.command in ("backtest", "all"):
             command_backtest(config, root)
         if args.command in ("sensitivity", "all"):

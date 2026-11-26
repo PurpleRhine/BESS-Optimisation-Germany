@@ -111,11 +111,14 @@ def example_day_dispatch(grid: pd.DataFrame, day: dt.date, battery: BatteryConfi
     actual = grid.loc[index, "price_eur_mwh"].to_numpy()
     perfect = optimize_day(actual, battery, settings)
     planned = optimize_day(forecast["forecast_eur_mwh"].to_numpy(), battery, settings)
-    return pd.DataFrame({
+    frame = pd.DataFrame({
         "actual_eur_mwh": actual, "forecast_eur_mwh": forecast["forecast_eur_mwh"].to_numpy(),
         "pf_net_power_mw": perfect.discharge_mw - perfect.charge_mw, "pf_soc_mwh": perfect.soc_mwh[:-1],
         "fc_net_power_mw": planned.discharge_mw - planned.charge_mw, "fc_soc_mwh": planned.soc_mwh[:-1],
     }, index=index)
+    frame.attrs["pf_soc_end_mwh"] = float(perfect.soc_mwh[-1])     # SoC after the last interval
+    frame.attrs["fc_soc_end_mwh"] = float(planned.soc_mwh[-1])
+    return frame
 
 
 def assign_split(days: pd.Index, splits: dict) -> pd.Series:

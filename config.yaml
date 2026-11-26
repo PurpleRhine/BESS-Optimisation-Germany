@@ -11,8 +11,16 @@ market:
   end_date: null                      # null = latest available delivery day
 
 data:
+  source: smard                       # smard (no token) | entsoe (token) | manual (CSV in data/raw/manual)
   raw_dir: data/raw
   processed_dir: data/processed
+  smard_base_url: https://www.smard.de/app/chart_data
+  smard_filter: 4169                  # SMARD "Marktpreis Deutschland/Luxemburg" (day-ahead, EUR/MWh)
+  smard_region: DE
+  energy_charts_url: https://api.energy-charts.info/price   # used only for the cross-check
+  crosscheck_days: ["2019-01-15", "2020-04-21", "2021-03-28", "2021-10-31", "2022-08-29", "2023-07-02",
+                    "2024-03-31", "2024-10-27", "2025-05-11", "2025-09-30", "2025-10-01", "2025-10-26",
+                    "2026-03-29", "2026-06-15"]
   entsoe_api_url: https://web-api.tp.entsoe.eu/api
   token_env_var: ENTSOE_API_TOKEN     # read from the environment or a local, git-ignored .env file
   request_timeout_s: 120

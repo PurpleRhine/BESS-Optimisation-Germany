@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -15,7 +16,20 @@ import pandas as pd
 INK, INK_2, GRID, SURFACE = "#191919", "#666666", "#e6e6e6", "#ffffff"
 PF_COLOR, FC_COLOR = "#257de0", "#f47230"
 SEQUENTIAL = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"]
-SOURCE = "Source: ENTSO-E Transparency Platform, day-ahead prices DE-LU. Modelled values, not realised revenue."
+SOURCE_NAMES = {
+    "smard": "Bundesnetzagentur | SMARD.de (CC BY 4.0)",
+    "entsoe": "ENTSO-E Transparency Platform",
+    "manual": "manually imported CSV (see run_metadata.json)",
+}
+DATA_SOURCE = SOURCE_NAMES["smard"]
+SOURCE = f"Source: {DATA_SOURCE}, day-ahead prices DE-LU. Modelled values, not realised revenue."
+
+
+def set_data_source(source_key: str) -> None:
+    """Set the data source named in every figure footer (called by the CLI from config.yaml)."""
+    global DATA_SOURCE, SOURCE
+    DATA_SOURCE = SOURCE_NAMES.get(source_key, source_key)
+    SOURCE = f"Source: {DATA_SOURCE}, day-ahead prices DE-LU. Modelled values, not realised revenue."
 
 plt.rcParams.update({
     "figure.facecolor": SURFACE, "axes.facecolor": SURFACE, "savefig.facecolor": SURFACE, "font.size": 9.5,
@@ -101,14 +115,18 @@ def plot_example_day(example: pd.DataFrame, day: str, tz: str, battery_label: st
     axes[1].bar(local + width / 2, example["fc_net_power_mw"], width=width, color=FC_COLOR, label="Forecast strategy")
     axes[1].axhline(0, color=INK_2, linewidth=0.6)
     axes[1].set_ylabel("MW (+ discharge, - charge)")
-    axes[2].step(local, example["pf_soc_mwh"], where="post", color=PF_COLOR, label="Perfect foresight")
-    axes[2].step(local, example["fc_soc_mwh"], where="post", color=FC_COLOR, label="Forecast strategy")
+    step = local[1] - local[0] if len(local) > 1 else pd.Timedelta(minutes=15)
+    soc_times = local.append(pd.DatetimeIndex([local[-1] + step]))      # include the end-of-day state
+    for column, color, label in (("pf", PF_COLOR, "Perfect foresight"), ("fc", FC_COLOR, "Forecast strategy")):
+        soc = np.append(example[f"{column}_soc_mwh"].to_numpy(), example.attrs[f"{column}_soc_end_mwh"])
+        axes[2].step(soc_times, soc, where="post", color=color, label=label)
     axes[2].set_ylabel("State of charge, MWh")
     axes[2].set_xlabel(f"Local time ({tz})")
+    axes[2].xaxis.set_major_formatter(mdates.DateFormatter("%H:%M", tz=local.tz))
     for ax in axes:
         ax.legend(loc="upper left", ncols=2)
     fig.tight_layout()
-    _footer(fig, SOURCE + " SoC shown at the start of each interval.")
+    _footer(fig, SOURCE + " SoC from the start to the end of the delivery day (same level at both ends).")
     return fig
 
 
@@ -137,7 +155,7 @@ def plot_price_profiles(grid: pd.DataFrame, tz: str, period: str) -> plt.Figure:
     axes[1].grid(False)
     fig.colorbar(image, ax=axes[1], fraction=0.04, pad=0.02).set_label("EUR/MWh")
     fig.tight_layout()
-    _footer(fig, "Source: ENTSO-E Transparency Platform, day-ahead prices DE-LU. Descriptive averages only, "
+    _footer(fig, f"Source: {DATA_SOURCE}, day-ahead prices DE-LU. Descriptive averages only, "
                  f"no causal interpretation. Period: {period}.")
     return fig
 

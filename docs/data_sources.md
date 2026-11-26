@@ -1,6 +1,42 @@
 # Data sources
 
-## Day-ahead prices DE-LU: ENTSO-E Transparency Platform
+The default source is **SMARD** (no registration). ENTSO-E is supported as an alternative and will be used for
+an additional cross-check once a token is available. `data.source` in `config.yaml` selects the source; only one
+source feeds the price grid in a run.
+
+## Day-ahead prices DE-LU: SMARD (default)
+
+| Item | Value |
+|---|---|
+| Publisher | Bundesnetzagentur, SMARD.de, "Grosshandelspreise", series "Marktpreis Deutschland/Luxemburg" (filter `4169`) |
+| Endpoint | `https://www.smard.de/app/chart_data/4169/DE/4169_DE_quarterhour_<timestamp>.json`, one file per week |
+| Coverage | from 2018-10-01 (start of the DE-LU bidding zone) |
+| Time stamps | Unix milliseconds (UTC), interval start |
+| Unit | EUR/MWh (documented by SMARD; the API response does not state the unit) |
+| Licence | CC BY 4.0, attribution "Bundesnetzagentur \| SMARD.de" |
+
+```bash
+bess-arbitrage download
+```
+
+The weekly JSON files are stored unchanged in `data/raw/smard/`, together with a `download.meta.json` record.
+The two most recent weeks are re-downloaded on every run.
+
+**Hourly vs 15-minute days.** SMARD's quarter-hour series repeats each hourly price four times before the
+15-minute auction. The loader therefore marks a delivery day as hourly when its quarter-hours are constant within
+every hour, and keeps the original 15-minute values otherwise. In the data used here, the first day with native
+15-minute prices is 2025-10-01. SMARD's separate hourly series is not used after the switch: it contains hourly
+values that equal the arithmetic mean of the four quarter-hour prices (checked on sample hours), not auction
+prices.
+
+**Cross-check.** `bess-arbitrage crosscheck` compares the processed grid with Energy-Charts (Fraunhofer ISE,
+`api.energy-charts.info/price`) on the sample days listed in `config.yaml`, including all DST switch days and the
+15-minute transition (`results/tables/source_crosscheck.csv`). Energy-Charts names SMARD as its source, so the
+check verifies this project's parsing, time zones and DST handling rather than the underlying values
+independently.
+
+
+## Day-ahead prices DE-LU: ENTSO-E Transparency Platform (alternative, token required)
 
 | Item | Value |
 |---|---|
