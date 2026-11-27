@@ -567,8 +567,41 @@ def collect_records(config: dict, root: Path) -> tuple[pd.DataFrame, list[dict[s
     return pd.concat(frames, ignore_index=True), sources
 
 
-def build_processed_prices(config: dict, root: Path) -> tuple[pd.DataFrame, ValidationReport]:
-    """Raw files -> validated grid, restricted to the configured delivery-day window, saved to data/processed."""
+def build_grid_for_source(config: dict, root: Path, source: str) -> tuple[pd.DataFrame, ValidationReport]:
+    """Validated grid from one raw source (smard, entsoe or manual) without saving it."""
+    return _build_window_grid({**config, "data": {**config["data"], "source": source}}, root)
+
+
+def compare_grids(reference: pd.DataFrame, other: pd.DataFrame, tz: str,
+                  tolerance: float = 0.005) -> tuple[dict[str, Any], pd.DataFrame]:
+    """Compare two price grids quarter-hour by quarter-hour.
+
+    Returns an overall summary and one row per local delivery day where the sources differ by more than
+    ``tolerance`` EUR/MWh or where only one source has data.
+    """
+    both = pd.DataFrame({"reference": reference["price_eur_mwh"], "other": other["price_eur_mwh"]})
+    both["day"] = both.index.tz_convert(tz).date
+    both["diff"] = (both["other"] - both["reference"]).abs()
+    common = both.dropna(subset=["reference", "other"])
+    only_reference = both["reference"].notna() & both["other"].isna()
+    only_other = both["other"].notna() & both["reference"].isna()
+    per_day = both.assign(only_reference=only_reference, only_other=only_other,
+                          mismatch=both["diff"] > tolerance).groupby("day").agg(
+        compared=("diff", "count"), max_abs_diff_eur_mwh=("diff", "max"), mismatches=("mismatch", "sum"),
+        only_reference=("only_reference", "sum"), only_other=("only_other", "sum"))
+    flagged = per_day[(per_day["mismatches"] > 0) | (per_day["only_reference"] > 0) | (per_day["only_other"] > 0)]
+    summary = {
+        "first_common_interval_utc": str(common.index.min()), "last_common_interval_utc": str(common.index.max()),
+        "compared_quarter_hours": int(len(common)), "compared_days": int((per_day["compared"] > 0).sum()),
+        "max_abs_diff_eur_mwh": float(common["diff"].max()) if len(common) else float("nan"),
+        "quarter_hours_above_tolerance": int((common["diff"] > tolerance).sum()), "tolerance_eur_mwh": tolerance,
+        "quarter_hours_only_in_reference": int(only_reference.sum()),
+        "quarter_hours_only_in_other": int(only_other.sum()), "days_flagged": int(len(flagged)),
+    }
+    return summary, flagged
+
+
+def _build_window_grid(config: dict, root: Path) -> tuple[pd.DataFrame, ValidationReport]:
     records, sources = collect_records(config, root)
     tz = config["market"]["market_timezone"]
     start = _local_midnight_utc(config["market"]["start_date"], tz)
@@ -578,6 +611,12 @@ def build_processed_prices(config: dict, root: Path) -> tuple[pd.DataFrame, Vali
         keep &= records["start_utc"] < _local_midnight_utc(pd.Timestamp(end_date) + pd.Timedelta(days=1), tz)
     grid, report = build_price_grid(records[keep].reset_index(drop=True), config)   # report covers the window
     report.sources = sources
+    return grid, report
+
+
+def build_processed_prices(config: dict, root: Path) -> tuple[pd.DataFrame, ValidationReport]:
+    """Raw files of ``data.source`` -> validated grid of the configured window, saved to data/processed."""
+    grid, report = _build_window_grid(config, root)
     out = root / config["data"]["processed_dir"]
     out.mkdir(parents=True, exist_ok=True)
     grid.to_csv(out / "prices_de_lu_grid.csv.gz", date_format="%Y-%m-%dT%H:%M:%SZ")

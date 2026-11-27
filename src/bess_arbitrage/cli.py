@@ -3,6 +3,7 @@
     bess-arbitrage download [--refresh]   download raw prices for data.source (smard: no token; entsoe: token)
     bess-arbitrage build-data             raw files -> validated UTC grid in data/processed
     bess-arbitrage crosscheck             compare the grid with Energy-Charts on sample days
+    bess-arbitrage crosscheck-entsoe      compare the SMARD grid with ENTSO-E on every quarter-hour (needs a token)
     bess-arbitrage backtest               base configuration -> tables and figures 1-4
     bess-arbitrage sensitivity            sensitivity runs -> table and figure 5
     bess-arbitrage all                    download, build-data, crosscheck, backtest, sensitivity
@@ -34,7 +35,9 @@ from .backtest import BacktestResult, assign_split, example_day_dispatch, run_ba
 from .battery import BatteryConfig  # noqa: E402
 from .data import (  # noqa: E402
     DataUnavailableError,
+    build_grid_for_source,
     build_processed_prices,
+    compare_grids,
     crosscheck_energy_charts,
     delivery_day_table,
     download_entsoe,
@@ -158,6 +161,27 @@ def command_backtest(config: dict, root: Path) -> BacktestResult:
     return result
 
 
+def command_crosscheck_entsoe(config: dict, root: Path, refresh: bool = False) -> dict:
+    """Download ENTSO-E, build its grid and compare it with the processed SMARD grid on every quarter-hour."""
+    if config["data"].get("source") != "smard":
+        raise DataUnavailableError("crosscheck-entsoe compares SMARD (data.source: smard) against ENTSO-E")
+    smard = load_processed_prices(config, root)
+    paths = download_entsoe(config, root, refresh=refresh)
+    entsoe, report = build_grid_for_source(config, root, "entsoe")
+    tz = config["market"]["market_timezone"]
+    summary, flagged = compare_grids(smard, entsoe, tz)
+    summary.update({"reference": "SMARD", "other": "ENTSO-E", "entsoe_files": len(paths),
+                    "entsoe_first_15min_day": report.first_full_15min_day,
+                    "entsoe_incomplete_days": report.incomplete_days})
+    tables = root / config["output"]["tables_dir"]
+    tables.mkdir(parents=True, exist_ok=True)
+    (tables / "entsoe_smard_crosscheck_summary.json").write_text(json.dumps(summary, indent=2, default=str),
+                                                                 encoding="utf-8")
+    flagged.to_csv(tables / "entsoe_smard_crosscheck_flagged_days.csv", float_format="%.4f")
+    print(json.dumps(summary, indent=2, default=str))
+    return summary
+
+
 def sensitivity_variants(config: dict, base: BatteryConfig) -> list[dict]:
     sens = config["sensitivities"]
     variants = []
@@ -215,7 +239,8 @@ def command_sensitivity(config: dict, root: Path, years: list[int] | None = None
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="bess-arbitrage", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["download", "build-data", "crosscheck", "backtest", "sensitivity", "all"])
+    commands = ["download", "build-data", "crosscheck", "crosscheck-entsoe", "backtest", "sensitivity", "all"]
+    parser.add_argument("command", choices=commands)
     parser.add_argument("--config", default="config.yaml", type=Path)
     parser.add_argument("--root", default=".", type=Path, help="project root (data/ and results/ live here)")
     parser.add_argument("--refresh", action="store_true", help="re-download existing raw files")
@@ -251,6 +276,8 @@ def main(argv: list[str] | None = None) -> int:
             table.to_csv(tables / "source_crosscheck.csv", index=False, float_format="%.4f")
             print(f"crosscheck: max abs difference {table['max_abs_diff_eur_mwh'].max():.4f} EUR/MWh "
                   f"over {table['matched_points'].sum()} points on {len(table)} days")
+        if args.command == "crosscheck-entsoe":
+            command_crosscheck_entsoe(config, root, args.refresh)
         if args.command in ("backtest", "all"):
             command_backtest(config, root)
         if args.command in ("sensitivity", "all"):
