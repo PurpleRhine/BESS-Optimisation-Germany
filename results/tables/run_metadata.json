@@ -1,6 +1,6 @@
 {
-  "run_utc": "2026-11-26T23:30:23+00:00",
-  "git_commit": "93bc8f86b684e2864b6d1c0da3ea33deec1daf00",
+  "run_utc": "2026-11-27T20:17:18+00:00",
+  "git_commit": "f08a7c65ad797be799b6e2d8a3f71ba079cc37f1",
   "git_source_modified": false,
   "python": "3.13.18",
   "pandas": "3.0.5",
@@ -38,6 +38,7 @@
         "2026-06-15"
       ],
       "entsoe_api_url": "https://web-api.tp.entsoe.eu/api",
+      "entsoe_sequence": 1,
       "token_env_var": "ENTSOE_API_TOKEN",
       "request_timeout_s": 120,
       "grid_minutes": 15,
@@ -67,12 +68,20 @@
       "simultaneous_tolerance_mw": 1e-06
     },
     "forecast": {
-      "method": "same_weekday_previous_week",
+      "method": "weekly_naive",
+      "compare_methods": [
+        "weekly_naive",
+        "daily_naive",
+        "profile_4w"
+      ],
+      "selection_split": "validation",
       "created_local_time": "11:00",
       "publication_local_time": "13:00"
     },
     "backtest": {
-      "first_delivery_day": "2019-01-01"
+      "first_delivery_day": "2019-01-01",
+      "mode": "rolling",
+      "horizon_days": 2
     },
     "splits": {
       "train": [
@@ -112,6 +121,12 @@
       "max_cycles_per_day": [
         null,
         1.0
+      ],
+      "breakeven_degradation_eur_per_mwh": [
+        40,
+        60,
+        80,
+        120
       ]
     },
     "output": {
@@ -125,12 +140,12 @@
       "file": "data/raw/smard",
       "kind": "smard_json",
       "files": 415,
-      "rows": 278592,
-      "sha256_of_file_checksums": "3237767ae046ab5f201142ebe5263591c521a6b7985b25cf49225b64a08c7895"
+      "rows": 278688,
+      "sha256_of_file_checksums": "8eef710da6ba7dbee2ececba965c77824c648cf92050f30c3f67f4d180672fc9"
     }
   ],
   "data_first_interval_utc": "2018-12-23 23:00:00+00:00",
-  "data_last_interval_utc": "2026-11-27 22:45:00+00:00",
+  "data_last_interval_utc": "2026-11-28 22:45:00+00:00",
   "battery": {
     "power_mw": 1.0,
     "energy_mwh": 2.0,
@@ -150,8 +165,14 @@
     "mip_rel_gap": 0.0,
     "simultaneous_tolerance_mw": 1e-06
   },
+  "backtest": {
+    "mode": "rolling",
+    "horizon_days": 2,
+    "forecast_method": "weekly_naive"
+  },
   "evaluated_days": 2887,
-  "excluded_days": 1,
-  "example_day": "2026-02-26",
-  "lp_relaxation_exact_days": 2872
+  "excluded_days": 2,
+  "chain_resets": 1,
+  "example_day": "2025-08-07",
+  "lp_relaxation_exact_days": 2861
 }

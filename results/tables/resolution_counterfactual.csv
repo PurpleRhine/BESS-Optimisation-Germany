@@ -1,0 +1,3 @@
+variant,first_day,last_day,days,pf_net_eur_per_mw_per_day,fc_net_eur_per_mw_per_day,capture_rate
+native 15-minute prices,2025-10-01,2026-11-27,422,253.3369,201.6423,0.7959
+hourly means of the same prices,2025-10-01,2026-11-27,422,226.8001,190.1514,0.8384

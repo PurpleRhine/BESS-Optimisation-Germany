@@ -57,3 +57,22 @@ def test_incomplete_source_day_gives_no_forecast(timing):
     grid.loc[source[10], "price_eur_mwh"] = np.nan
     day = dt.date(2024, 5, 10)
     assert weekly_naive_forecast(grid, day, timing, day_slices(grid, TZ)[day]) is None
+
+
+def test_latest_known_day_and_daily_naive_for_the_second_horizon_day(timing):
+    from bess_arbitrage.forecast import make_forecast, source_days
+
+    created = timing.created_at(dt.date(2024, 5, 10))                 # 9 May, 11:00
+    assert timing.latest_known_day(created) == dt.date(2024, 5, 9)    # 9 May was published on 8 May, 13:00
+    assert source_days("daily_naive", dt.date(2024, 5, 11), timing, created) == [dt.date(2024, 5, 9)]
+    assert source_days("weekly_naive", dt.date(2024, 5, 11), timing, created) == [dt.date(2024, 5, 4)]
+    assert len(source_days("profile_4w", dt.date(2024, 5, 10), timing, created)) == 4
+    grid = synthetic_grid("2024-04-01", 45)
+    index = day_slices(grid, TZ)[dt.date(2024, 5, 11)]
+    ahead = make_forecast(grid, dt.date(2024, 5, 11), timing, index, "profile_4w", created_at=created)
+    assert (pd.DatetimeIndex(ahead["source_utc"]) < created).all()
+    # D-1 prices are known before the bid although part of D-1 is delivered after it: publication time counts.
+    daily = make_forecast(grid, dt.date(2024, 5, 10), timing, day_slices(grid, TZ)[dt.date(2024, 5, 10)],
+                          "daily_naive")
+    assert (daily["source_published_at_utc"] <= daily["created_at_utc"]).all()
+    assert (pd.DatetimeIndex(daily["source_utc"]) > created).any()

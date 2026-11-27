@@ -26,7 +26,8 @@ discharged. Real ageing also depends on depth of discharge, C-rate, temperature 
 
 * Constant efficiencies, independent of power and SoC.
 * No ramp limits, no minimum power, no auxiliary loads.
-* Daily energy-neutral boundary (SoC at midnight fixed), which removes some flexibility across midnight.
+* Rolling two-day horizon: perfect foresight is optimal for that horizon, not over all days at once. Planning
+  beyond two days could add a little value for both strategies.
 
 ## Data
 

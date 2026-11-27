@@ -1,6 +1,6 @@
 # Methodology
 
-Release 1 simulates a battery that trades only in the DE-LU day-ahead auction. It compares a non-tradable
+Release 1.1 simulates a battery that trades only in the DE-LU day-ahead auction. It compares a non-tradable
 perfect-foresight upper bound with a strictly causal forecast-driven strategy under identical technical
 assumptions. All values are modelled, not realised revenue.
 
@@ -33,8 +33,8 @@ subject to
 | Power | $0 \le c_t \le P$, $0 \le d_t \le P$ | MW |
 | No simultaneous charge and discharge | $c_t \le P u_t$, $d_t \le P (1 - u_t)$, $u_t \in \{0, 1\}$ | MW |
 | SoC limits | $s_{\min} E \le s_t \le s_{\max} E$ | MWh |
-| Day boundary | $s_0 = s_{\text{init}} E$, $s_n = s_{\text{final}} E$, with $s_{\text{init}} = s_{\text{final}}$ | MWh |
-| Cycle limit (optional) | $\sum_t d_t \Delta t \le N_{\text{cyc}} E$ | MWh |
+| Horizon boundary | $s_0$ = SoC carried from the previous day (rolling) or $s_{\text{init}} E$; $s_H = s_{\text{final}} E$ at the end of the planning horizon | MWh |
+| Cycle limit (optional, per delivery day) | $\sum_{t \in \text{day}} d_t \Delta t \le N_{\text{cyc}} E$ | MWh |
 
 **Revenue definitions** (`optimize.evaluate_dispatch`):
 
@@ -44,14 +44,29 @@ subject to
 
 **Equivalent full cycles** = discharged energy / nameplate energy = $\sum_t d_t \Delta t / E$.
 
-### Day boundary convention
+### Day boundary: rolling horizon (default) and the release-1.0 convention
 
-Every delivery day starts at $s_{\text{init}}$ and must end at $s_{\text{final}} = s_{\text{init}}$
-(default 50 %). Days are therefore energy-neutral: a day cannot sell energy that was not bought on the same day,
-and the end state of one day is exactly the start state of the next. Daily values are additive and both
-strategies face the same boundary. A free daily reset of the SoC cannot occur. The cost is a small loss of
-flexibility across midnight (energy cannot be carried from a cheap night into the next morning), which applies
-equally to both strategies. The code rejects configurations with $s_{\text{init}} \ne s_{\text{final}}$.
+**Rolling (default, `backtest.mode: rolling`).** For each delivery day D the battery plans over D and D+1
+(`horizon_days: 2`) and executes only D. The SoC at the end of D is the start of D+1, so energy can be bought in a
+cheap night and sold the next morning. The plan must return to $s_{\text{final}}$ (50 %) only at the end of the
+horizon, so a day never ends with a battery emptied for its own benefit. The perfect-foresight plan knows the
+realised prices of D and D+1. The forecast plan uses forecasts for both days, all made at the bid time of D (D-1,
+11:00). Both start the first evaluated day at $s_{\text{init}}$ and follow their own SoC path.
+
+Consequences:
+
+* Perfect foresight is the upper bound *for this horizon*, not a global optimum over all days. On single days the
+  forecast strategy can be ahead because the two SoC paths differ; over any longer period perfect foresight
+  remains ahead in every result reported here.
+* Daily values are no longer energy-neutral. Over a whole run the inventory starts and ends at 50 %, so totals
+  contain no free energy. Year and split sums can shift the value of at most one battery content (under 2 MWh)
+  across their boundaries.
+* A missing delivery day breaks the chain: the day before it has a one-day horizon and ends at
+  $s_{\text{final}}$, and the next evaluated day starts at $s_{\text{init}}$ (= $s_{\text{final}}$). No energy is
+  created or lost at a gap.
+
+**Daily energy-neutral (release 1.0, `backtest.mode: daily_neutral`).** Every day starts and ends at 50 % and
+is optimised on its own prices. It is kept for comparison (`results/tables/mode_comparison.csv`).
 
 ### Why binaries, and how they are kept cheap
 
@@ -79,26 +94,39 @@ condition (tolerance $10^{-6}$ MWh).
 
 ## 3. Strategies
 
-**A. Perfect foresight (upper bound).** Each day is optimised with the realised day-ahead prices of that day.
+**A. Perfect foresight (upper bound).** Each planning horizon is optimised with the realised day-ahead prices.
 This information is not available when bids are submitted. The result is an upper bound, not a tradable strategy.
 
-**B. Forecast-driven.** Each day is optimised with forecast prices. The resulting schedule is then valued at the
-realised prices. Both strategies use the same days, battery, solver and SoC boundary.
+**B. Forecast-driven.** Each horizon is optimised with forecast prices. The executed schedule is then valued at
+realised prices. Both strategies use the same days, battery, solver, horizon and starting SoC.
 
-The release-1 forecast is the price of the same local market interval on the same weekday one week earlier
-(D-7). Timing in Europe/Berlin:
+**Timing** (Europe/Berlin):
 
 | Event | Time |
 |---|---|
-| Forecast created (`created_local_time`) | D-1, 11:00 |
-| Day-ahead gate closure | D-1, 12:00 |
+| Forecasts for D and D+1 created (`created_local_time`) | D-1, 11:00 |
+| Day-ahead gate closure for D | D-1, 12:00 |
 | Prices of delivery day X known (`publication_local_time`, conservative) | X-1, 13:00 |
 
-`forecast.check_causality` raises `LeakageError` if a source day is published after the forecast is created. Every
-forecast stores its creation time and the UTC timestamps of its source intervals. DST handling: the forecast maps
-by local wall-clock time. Duplicated autumn quarter-hours are averaged in the source; in spring the missing
-02:00-02:59 source quarter-hours are filled with the last earlier value. If the D-7 day is incomplete, the day is
-excluded for both strategies.
+**Forecast methods** (`forecast.compare_methods`), all mapped by local wall-clock time:
+
+| Method | Source days for D (for D+1) | Idea |
+|---|---|---|
+| `weekly_naive` (base) | D-7 (D-6) | weekly pattern of demand and solar |
+| `daily_naive` | D-1 (D-1) | most recent information |
+| `profile_4w` | mean of D-7, D-14, D-21, D-28 (D-6 ... D-27) | smoother weekly profile |
+
+The method with the highest capture rate on the validation split is marked; the test split is reported for all
+methods on identical days. A gradient-boosting model with load, wind or solar forecasts was deliberately not added:
+it would need historical vintages of those forecasts as available before gate closure. Without them it would be a
+sensitivity, not a realistic historical forecast.
+
+**Leakage protection.** What counts is when a price was *known*, not when it is delivered. `check_causality` raises
+`LeakageError` if any source day was published after the creation time. Each forecast stores its creation time,
+the publication time of its newest source prices and the source intervals. (D-1 prices are known at 11:00 on D-1
+although part of D-1 is delivered later; a check on delivery times would wrongly reject them.) DST: duplicated
+autumn quarter-hours are averaged, missing spring quarter-hours are carried forward. If a source day is
+incomplete, the day is excluded for every strategy.
 
 ## 4. Evaluation design
 
@@ -111,6 +139,16 @@ excluded for both strategies.
   `min_pf_net_eur_per_mw`. The always-defined companion metric is the **value gap per MW and day**.
 * **Forecast errors**: MAE, RMSE, bias, and the MAE of the daily max-min spread. The spread error matters more for
   arbitrage than the level error.
+* **Negative days and margins**: the number of days with negative net value, and the net value per MWh discharged
+  or traded. The margin is the largest additional cost per MWh the same schedule could bear before its net value
+  turns negative (an analytic break-even, without re-optimisation).
+* **Re-optimised break-even**: degradation cost raised step by step (up to 120 EUR/MWh), re-optimising every
+  schedule (`degradation_breakeven` rows in `sensitivity_summary.csv`). Re-optimisation makes the battery trade less
+  as costs rise, so the value approaches zero instead of turning sharply negative.
+* **Resolution periods**: results are reported separately for days with hourly prices and with 15-minute prices
+  (`resolution_period_summary.csv`). To isolate the effect of 15-minute products from market conditions, the
+  15-minute period is evaluated twice on identical days: with native prices and with the hourly mean of the same
+  prices (`resolution_counterfactual.csv`).
 * **Years**: a calendar year counts as full if complete days cover at least `min_year_coverage` of it. The last,
   unfinished year is labelled YTD and is drawn hatched. It is never compared with full years as if it were one.
 
@@ -124,12 +162,14 @@ All variants use the same price data, days, forecast and conventions:
 | Round-trip efficiency | 85 %, 88 %, 90.25 %, 92 % | $\eta_c = \eta_d = \sqrt{\text{RTE}}$ |
 | Degradation cost | 0, 5, 10, 20 EUR/MWh | discharged energy only |
 | Cycle limit | none, 1 cycle/day | equivalent full cycles as defined above |
+| Degradation (break-even) | 40, 60, 80, 120 EUR/MWh at 2 h | re-optimised |
 
 The duration x degradation grid is reported as the mean net value per MW and full year. Partial years are excluded.
 
-## 6. Computational effort (expected, not measured)
+## 6. Computational effort
 
-One full run evaluates about 2,900 delivery days x 2 strategies for the base case and for each of about 18
-sensitivity variants, i.e. roughly 100,000 daily problems. With the LP-first approach most days need one LP with
-about 300 variables. The run time has not been measured in this repository yet. `bess-arbitrage sensitivity --years 2023 2024`
-restricts the sensitivity runs for quick checks.
+Measured on a standard cloud machine: the base rolling backtest (about 2,900 days, two strategies, two-day
+horizons) takes about one minute. The comparison runs and the 25 sensitivity and break-even variants take
+correspondingly longer (see `results/tables/run_metadata.json` for the run). The LP relaxation was exact on all but
+a few dozen days per run; the MILP fallback is needed mainly around negative prices.
+`bess-arbitrage sensitivity --years 2023 2024` restricts the sensitivity runs for quick checks.
