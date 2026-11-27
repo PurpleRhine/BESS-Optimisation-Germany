@@ -86,7 +86,8 @@ def _variable_layout(n: int, with_modes: bool) -> dict[str, slice]:
     return layout
 
 
-def _solve(prices: np.ndarray, battery: BatteryConfig, settings: SolverSettings, with_modes: bool):
+def _solve(prices: np.ndarray, battery: BatteryConfig, settings: SolverSettings, with_modes: bool,
+           soc_start: float, soc_end: float, day_lengths: list[int]):
     n = len(prices)
     dt, p_max = battery.dt_hours, battery.power_mw
     layout = _variable_layout(n, with_modes)
@@ -103,8 +104,8 @@ def _solve(prices: np.ndarray, battery: BatteryConfig, settings: SolverSettings,
     upper[layout["discharge"]] = p_max
     soc_idx = np.arange(layout["soc"].start, layout["soc"].stop)
     lower[soc_idx], upper[soc_idx] = battery.soc_min_mwh, battery.soc_max_mwh
-    lower[soc_idx[0]] = upper[soc_idx[0]] = battery.soc_initial_mwh
-    lower[soc_idx[-1]] = upper[soc_idx[-1]] = battery.soc_final_mwh
+    lower[soc_idx[0]] = upper[soc_idx[0]] = soc_start
+    lower[soc_idx[-1]] = upper[soc_idx[-1]] = soc_end
     if with_modes:
         upper[layout["mode"]] = 1.0
 
@@ -132,10 +133,12 @@ def _solve(prices: np.ndarray, battery: BatteryConfig, settings: SolverSettings,
         constraints.append(LinearConstraint(link_discharge.tocsr(), -np.inf, p_max))
 
     if battery.max_cycles_per_day is not None:
-        # Equivalent full cycles: discharged energy / nameplate energy  ->  dt * sum(discharge) <= N * E   [MWh]
-        cycle_row = np.zeros((1, n_vars))
-        cycle_row[0, discharge_idx] = dt
-        constraints.append(LinearConstraint(cycle_row, -np.inf, battery.max_cycles_per_day * battery.energy_mwh))
+        # Equivalent full cycles per delivery day: dt * sum(discharge over the day) <= N * E   [MWh]
+        cycle_rows = np.zeros((len(day_lengths), n_vars))
+        boundaries = np.concatenate([[0], np.cumsum(day_lengths)])
+        for row, (first, last) in enumerate(zip(boundaries[:-1], boundaries[1:])):
+            cycle_rows[row, discharge_idx[first:last]] = dt
+        constraints.append(LinearConstraint(cycle_rows, -np.inf, battery.max_cycles_per_day * battery.energy_mwh))
 
     integrality = np.zeros(n_vars)
     if with_modes:
@@ -157,52 +160,71 @@ def _count_simultaneous(charge: np.ndarray, discharge: np.ndarray, tolerance: fl
     return int(np.sum((charge > tolerance) & (discharge > tolerance)))
 
 
-def _clean_and_verify(charge: np.ndarray, discharge: np.ndarray, battery: BatteryConfig) -> np.ndarray:
+def _clean_and_verify(charge: np.ndarray, discharge: np.ndarray, battery: BatteryConfig, soc_start: float,
+                      soc_end: float) -> np.ndarray:
     """Remove solver noise, recompute the SoC from the energy balance and check every physical limit."""
     tol = SOC_TOLERANCE_MWH
     if charge.min() < -tol or discharge.min() < -tol or max(charge.max(), discharge.max()) > battery.power_mw + tol:
         raise SolverError("Solver returned power outside [0, P_max]")
     charge = np.clip(charge, 0.0, battery.power_mw)
     discharge = np.clip(discharge, 0.0, battery.power_mw)
-    soc = soc_trajectory(charge, discharge, battery)
+    soc = soc_trajectory(charge, discharge, battery, soc_start)
     if soc.min() < battery.soc_min_mwh - tol or soc.max() > battery.soc_max_mwh + tol:
         raise SolverError(f"SoC leaves [{battery.soc_min_mwh}, {battery.soc_max_mwh}] MWh "
                           f"(range {soc.min():.6f} to {soc.max():.6f})")
-    if abs(soc[-1] - battery.soc_final_mwh) > tol:
-        raise SolverError(f"End SoC {soc[-1]:.6f} MWh differs from the required {battery.soc_final_mwh} MWh")
+    if abs(soc[-1] - soc_end) > tol:
+        raise SolverError(f"End SoC {soc[-1]:.6f} MWh differs from the required {soc_end} MWh")
     return soc
 
 
-def soc_trajectory(charge_mw: np.ndarray, discharge_mw: np.ndarray, battery: BatteryConfig) -> np.ndarray:
+def soc_trajectory(charge_mw: np.ndarray, discharge_mw: np.ndarray, battery: BatteryConfig,
+                   soc_start_mwh: float | None = None) -> np.ndarray:
     """SoC [MWh] at the start of each interval plus the end state, from the energy balance."""
     dt = battery.dt_hours
+    start = battery.soc_initial_mwh if soc_start_mwh is None else soc_start_mwh
     delta = battery.eta_charge * charge_mw * dt - discharge_mw * dt / battery.eta_discharge
-    return battery.soc_initial_mwh + np.concatenate([[0.0], np.cumsum(delta)])
+    return start + np.concatenate([[0.0], np.cumsum(delta)])
 
 
-def optimize_day(prices_eur_mwh: np.ndarray, battery: BatteryConfig,
-                 settings: SolverSettings | None = None) -> DispatchResult:
-    """Optimal schedule for one delivery day given a price vector [EUR/MWh] (actual or forecast)."""
+def optimize_day(prices_eur_mwh: np.ndarray, battery: BatteryConfig, settings: SolverSettings | None = None,
+                 soc_start_mwh: float | None = None, soc_end_mwh: float | None = None,
+                 day_lengths: list[int] | None = None) -> DispatchResult:
+    """Optimal schedule for a price vector [EUR/MWh] (actual or forecast).
+
+    By default one delivery day from ``soc_initial`` to ``soc_final``. For a rolling multi-day horizon pass the
+    concatenated prices, the current SoC as ``soc_start_mwh``, the SoC required at the end of the horizon as
+    ``soc_end_mwh`` and the number of intervals per delivery day in ``day_lengths`` (used by the cycle limit).
+    """
     settings = settings or SolverSettings()
     prices = np.asarray(prices_eur_mwh, dtype=float)
     if prices.ndim != 1 or len(prices) == 0:
         raise ValueError("prices must be a non-empty 1-D array")
     if not np.all(np.isfinite(prices)):
         raise ValueError("prices contain NaN or infinite values; the day cannot be optimised")
+    soc_start = battery.soc_initial_mwh if soc_start_mwh is None else float(soc_start_mwh)
+    soc_end = battery.soc_final_mwh if soc_end_mwh is None else float(soc_end_mwh)
+    for label, value in (("start", soc_start), ("end", soc_end)):
+        if not battery.soc_min_mwh - SOC_TOLERANCE_MWH <= value <= battery.soc_max_mwh + SOC_TOLERANCE_MWH:
+            raise ValueError(f"SoC {label} {value} MWh outside [{battery.soc_min_mwh}, {battery.soc_max_mwh}]")
+    soc_start = float(np.clip(soc_start, battery.soc_min_mwh, battery.soc_max_mwh))
+    day_lengths = [len(prices)] if day_lengths is None else list(day_lengths)
+    if sum(day_lengths) != len(prices):
+        raise ValueError("day_lengths must add up to the number of prices")
+    bounds = (soc_start, soc_end, day_lengths)
 
-    charge, discharge, _, objective = _solve(prices, battery, settings, with_modes=False)
+    charge, discharge, _, objective = _solve(prices, battery, settings, False, *bounds)
     simultaneous = _count_simultaneous(charge, discharge, settings.simultaneous_tolerance_mw)
     method = "lp_relaxation_exact"
     if settings.formulation == "lp_approx":
         method = "lp_approx"
     elif simultaneous > 0:
-        charge, discharge, _, objective = _solve(prices, battery, settings, with_modes=True)
+        charge, discharge, _, objective = _solve(prices, battery, settings, True, *bounds)
         simultaneous = _count_simultaneous(charge, discharge, settings.simultaneous_tolerance_mw)
         method = "milp"
         if simultaneous:
             raise SolverError("MILP solution still contains simultaneous charging and discharging")
 
-    soc = _clean_and_verify(charge, discharge, battery)
+    soc = _clean_and_verify(charge, discharge, battery, soc_start, soc_end)
     return DispatchResult(charge_mw=np.clip(charge, 0.0, battery.power_mw),
                           discharge_mw=np.clip(discharge, 0.0, battery.power_mw), soc_mwh=soc,
                           objective_eur=objective, method=method, simultaneous_intervals=simultaneous)

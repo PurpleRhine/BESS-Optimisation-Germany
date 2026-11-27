@@ -20,3 +20,5 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - run: ruff check .
       - run: pytest
+      - name: Offline demo of the full pipeline on the bundled SMARD sample
+        run: bess-arbitrage demo

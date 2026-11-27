@@ -51,12 +51,16 @@ solver:
   simultaneous_tolerance_mw: 1.0e-6   # MW; both flows above this in one interval count as simultaneous
 
 forecast:
-  method: same_weekday_previous_week  # price of the same local market interval seven days earlier
+  method: weekly_naive                # base forecast: same local interval, same weekday one week earlier (D-7)
+  compare_methods: [weekly_naive, daily_naive, profile_4w]   # fair benchmarks, see forecast.py
+  selection_split: validation         # the method with the highest validation capture is reported on test
   created_local_time: "11:00"         # forecast timestamp on D-1 (before the 12:00 CET day-ahead gate closure)
   publication_local_time: "13:00"     # conservative time on D-1 at which day-D auction prices are known
 
 backtest:
   first_delivery_day: "2019-01-01"    # first evaluated delivery day (both strategies)
+  mode: rolling                       # rolling (SoC carried across days) | daily_neutral (release 1.0 convention)
+  horizon_days: 2                     # rolling planning horizon: plan D and D+1, execute D
 
 splits:                               # chronological, by local delivery day; no shuffling
   train: ["2019-01-01", "2022-12-31"]       # reserved for trained forecast models (the naive baseline has no parameters)
@@ -71,6 +75,7 @@ sensitivities:
   round_trip_efficiency: [0.85, 0.88, 0.9025, 0.92]   # split evenly: eta_charge = eta_discharge = sqrt(RTE)
   degradation_eur_per_mwh: [0, 5, 10, 20]
   max_cycles_per_day: [null, 1.0]
+  breakeven_degradation_eur_per_mwh: [40, 60, 80, 120]   # extra re-optimised runs (2 h) for the break-even check
 
 output:
   figures_dir: results/figures

@@ -1,0 +1,83 @@
+# DEMO configuration: bundled 8-week SMARD sample, offline. Not used for any reported result.
+# Copy of config.yaml with a short window and separate data/output folders (results/demo/ is not committed).
+# Units are given in the comments. Values marked "assumption" are modelling choices, not market data.
+
+market:
+  bidding_zone: DE-LU
+  eic_code: 10Y1001A1001A82H          # ENTSO-E area code of the DE-LU bidding zone
+  market_timezone: Europe/Berlin      # delivery days are defined in local market time
+  start_date: "2025-09-15"            # first local delivery day to load: one week before the evaluation start,
+                                      # so the D-7 forecast exists from the first evaluated day (DE-LU since 2018-10-01)
+  end_date: "2025-11-09"                     # null = latest available delivery day
+
+data:
+  source: smard                       # smard (no token) | entsoe (token) | manual (CSV in data/raw/manual)
+  raw_dir: examples/smard_sample          # bundled SMARD sample, see examples/smard_sample/README.md
+  processed_dir: data/demo
+  smard_base_url: https://www.smard.de/app/chart_data
+  smard_filter: 4169                  # SMARD "Marktpreis Deutschland/Luxemburg" (day-ahead, EUR/MWh)
+  smard_region: DE
+  energy_charts_url: https://api.energy-charts.info/price   # used only for the cross-check
+  crosscheck_days: ["2019-01-15", "2020-04-21", "2021-03-28", "2021-10-31", "2022-08-29", "2023-07-02",
+                    "2024-03-31", "2024-10-27", "2025-05-11", "2025-09-30", "2025-10-01", "2025-10-26",
+                    "2026-03-29", "2026-06-15"]
+  entsoe_api_url: https://web-api.tp.entsoe.eu/api
+  entsoe_sequence: 1                  # ENTSO-E classification sequence of the SDAC day-ahead price for DE-LU.
+                                      # Sequence 1 equals SMARD exactly in every year 2018-2026; sequence 2 is a
+                                      # different 15-minute series (see 'bess-arbitrage inspect-entsoe').
+  token_env_var: ENTSOE_API_TOKEN     # read from the environment or a local, git-ignored .env file
+  request_timeout_s: 120
+  grid_minutes: 15                    # common internal resolution; hourly prices are replicated (no new information)
+  min_year_coverage: 0.995            # share of delivery days with complete data for a year to count as "full"
+  price_warning_range_eur_mwh: [-500, 5000]   # values outside are kept but reported as warnings
+
+battery:                              # base configuration: 1 MW / 2 MWh
+  power_mw: 1.0                       # MW, max charge and discharge power (grid side)
+  energy_mwh: 2.0                     # MWh, nameplate energy content
+  eta_charge: 0.95                    # -, charging efficiency (assumption); round trip = eta_charge * eta_discharge
+  eta_discharge: 0.95                 # -, discharging efficiency (assumption) -> round trip 0.9025
+  soc_min_frac: 0.05                  # -, lower SoC limit as share of energy_mwh (assumption)
+  soc_max_frac: 0.95                  # -, upper SoC limit as share of energy_mwh (assumption)
+  soc_initial_frac: 0.5               # -, SoC at the start of every delivery day
+  soc_final_frac: 0.5                 # -, SoC required at the end of every delivery day (= initial: energy-neutral day)
+  degradation_eur_per_mwh: 10.0       # EUR per MWh discharged (assumption, see docs/methodology.md)
+  max_cycles_per_day: null            # equivalent full cycles per day (discharged MWh / energy_mwh); null = no limit
+  dt_hours: 0.25                      # h, length of one optimisation interval (must match grid_minutes)
+
+solver:
+  formulation: milp                   # milp = exact, no simultaneous charge/discharge; lp_approx = relaxation (flagged)
+  time_limit_s: 60                    # s per daily problem
+  mip_rel_gap: 0.0                    # 0 = prove optimality
+  simultaneous_tolerance_mw: 1.0e-6   # MW; both flows above this in one interval count as simultaneous
+
+forecast:
+  method: weekly_naive                # base forecast: same local interval, same weekday one week earlier (D-7)
+  compare_methods: [weekly_naive, daily_naive, profile_4w]   # fair benchmarks, see forecast.py
+  selection_split: validation         # the method with the highest validation capture is reported on test
+  created_local_time: "11:00"         # forecast timestamp on D-1 (before the 12:00 CET day-ahead gate closure)
+  publication_local_time: "13:00"     # conservative time on D-1 at which day-D auction prices are known
+
+backtest:
+  first_delivery_day: "2025-09-22"    # first evaluated delivery day (both strategies)
+  mode: rolling                       # rolling (SoC carried across days) | daily_neutral (release 1.0 convention)
+  horizon_days: 2                     # rolling planning horizon: plan D and D+1, execute D
+
+splits:                               # chronological, by local delivery day; no shuffling
+  train: ["2025-09-22", "2025-09-30"]       # reserved for trained forecast models (the naive baseline has no parameters)
+  validation: ["2025-10-01", "2025-10-15"]  # model choice / sanity checks
+  test: ["2025-10-16", null]                # final out-of-sample evaluation; never used for choices
+
+metrics:
+  min_pf_net_eur_per_mw: 1.0          # capture rate shown only where perfect-foresight net value exceeds this
+
+sensitivities:
+  durations_h: [1, 2, 4]              # energy_mwh = power_mw * duration at unchanged power
+  round_trip_efficiency: [0.85, 0.88, 0.9025, 0.92]   # split evenly: eta_charge = eta_discharge = sqrt(RTE)
+  degradation_eur_per_mwh: [0, 5, 10, 20]
+  max_cycles_per_day: [null, 1.0]
+  breakeven_degradation_eur_per_mwh: [40, 60, 80, 120]   # extra re-optimised runs (2 h) for the break-even check
+
+output:
+  figures_dir: results/demo/figures
+  tables_dir: results/demo/tables
+  dpi: 200

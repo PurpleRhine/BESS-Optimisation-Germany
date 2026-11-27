@@ -6,6 +6,10 @@ Definitions (per group of delivery days, values in EUR per MW of battery power):
     capture_rate        fc_net / pf_net, shown only if pf_net > min_pf_net_eur_per_mw; otherwise NaN with
                         ``capture_interpretable = False`` (a ratio with a tiny or negative denominator is meaningless)
     value_gap_per_day   (pf_net - fc_net) / days: always defined; the money left on the table per day
+    negative_days       days on which a strategy's net value is below zero
+    margin_per_mwh_discharged / _traded
+                        net value / discharged energy (or charged + discharged energy): the largest additional
+                        cost per MWh that the *same* schedule could bear before its net value turns negative
     capture rates are ratios of sums, not averages of daily ratios.
 """
 
@@ -15,22 +19,28 @@ import pandas as pd
 
 from .forecast import forecast_error_metrics
 
-VALUE_COLUMNS = ["gross_eur", "degradation_eur", "net_eur", "discharged_mwh", "cycles"]
+VALUE_COLUMNS = ["gross_eur", "degradation_eur", "net_eur", "charged_mwh", "discharged_mwh", "cycles"]
 
 
 def summarize(daily: pd.DataFrame, group: pd.Series, power_mw: float, min_pf_net: float) -> pd.DataFrame:
     """Sum daily values by ``group`` (e.g. year or split) and derive per-MW values and the capture rate."""
     columns = [f"{s}_{c}" for s in ("pf", "fc") for c in VALUE_COLUMNS]
-    table = daily[columns].groupby(group.reindex(daily.index)).sum()
-    table.insert(0, "days", daily.groupby(group.reindex(daily.index)).size())
+    keys = group.reindex(daily.index)
+    table = daily[columns].groupby(keys).sum()
+    table.insert(0, "days", daily.groupby(keys).size())
     for strategy in ("pf", "fc"):
         for item in ("gross", "degradation", "net"):
             table[f"{strategy}_{item}_eur_per_mw"] = table[f"{strategy}_{item}_eur"] / power_mw
     table["capture_interpretable"] = table["pf_net_eur_per_mw"] > min_pf_net
     table["capture_rate"] = (table["fc_net_eur"] / table["pf_net_eur"]).where(table["capture_interpretable"])
     table["value_gap_eur_per_mw_per_day"] = (table["pf_net_eur_per_mw"] - table["fc_net_eur_per_mw"]) / table["days"]
-    table["pf_cycles_per_day"] = table["pf_cycles"] / table["days"]
-    table["fc_cycles_per_day"] = table["fc_cycles"] / table["days"]
+    for strategy in ("pf", "fc"):
+        table[f"{strategy}_cycles_per_day"] = table[f"{strategy}_cycles"] / table["days"]
+        table[f"{strategy}_negative_days"] = (daily[f"{strategy}_net_eur"] < 0).groupby(keys).sum()
+        table[f"{strategy}_margin_eur_per_mwh_discharged"] = table[f"{strategy}_net_eur"] / table[
+            f"{strategy}_discharged_mwh"]
+        table[f"{strategy}_margin_eur_per_mwh_traded"] = table[f"{strategy}_net_eur"] / (
+            table[f"{strategy}_charged_mwh"] + table[f"{strategy}_discharged_mwh"])
     return table
 
 
