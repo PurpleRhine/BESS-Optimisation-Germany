@@ -31,8 +31,8 @@ discharged. Real ageing also depends on depth of discharge, C-rate, temperature 
 ## Data
 
 * Published prices may be revised; a run uses the vintage recorded in `results/tables/run_metadata.json`.
-* SMARD did not publish prices for 2026-11-21 at retrieval; the day is excluded for both strategies (it is not
-  filled from another source).
+* Neither SMARD nor ENTSO-E had published prices for 2026-11-21 at retrieval; the day is excluded for both
+  strategies (it is not filled from a secondary source).
 * Hourly prices replicated to quarter-hours add no intra-hour information. Results before and after the 15-minute
   switch (autumn 2025) are not fully comparable.
 * Incomplete delivery days are excluded for both strategies and listed in `results/tables/excluded_days.csv`.

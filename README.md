@@ -73,9 +73,15 @@ local, git-ignored `.env` file (see [data sources](docs/data_sources.md)).
 | Period | delivery days 2019-01-01 to 2026-11-27 (one extra week from 2018-12-24 feeds the first forecasts) |
 | Frequency | hourly until 2025-09-30, 15 minutes from 2025-10-01; detected from the data, common 15-minute grid internally |
 | Time | internal UTC axis; delivery days and charts in Europe/Berlin |
-| Validation | 2,896 delivery days in the window, all with the expected 92/96/100 quarter-hours except 2026-11-21 (not published by SMARD at retrieval, excluded for both strategies) |
-| Cross-check | identical to Energy-Charts (Fraunhofer ISE) on 14 sample days incl. all DST switches and the 15-minute transition: 624 prices, maximum difference 0.00 EUR/MWh ([table](results/tables/source_crosscheck.csv)) |
-| Alternative | ENTSO-E Transparency Platform (API token) or a manual CSV, see [data sources](docs/data_sources.md) |
+| Validation | 2,896 delivery days in the window, all with the expected 92/96/100 quarter-hours except 2026-11-21 (published by neither SMARD nor ENTSO-E at retrieval, excluded for both strategies) |
+| Cross-check ENTSO-E | identical to the ENTSO-E Transparency Platform (A44, sequence 1) on every one of 278,016 quarter-hours from 2018-12-24 to 2026-11-28: maximum difference 0.00 EUR/MWh, no interval present in only one source ([summary](results/tables/entsoe_smard_crosscheck_summary.json)) |
+| Cross-check Energy-Charts | identical on 14 sample days incl. all DST switches and the 15-minute transition: 624 prices, maximum difference 0.00 EUR/MWh ([table](results/tables/source_crosscheck.csv)) |
+| Alternative | ENTSO-E Transparency Platform (API token; `data.source: entsoe`) or a manual CSV, see [data sources](docs/data_sources.md) |
+
+The ENTSO-E comparison was run with `bess-arbitrage crosscheck-entsoe` on a local machine holding the API token
+(code at commit `1436b40`, data retrieved 2026-11-27). ENTSO-E files contain a second 15-minute price series
+(classification sequence 2) that is not the day-ahead coupling price; the loader therefore selects sequence 1
+explicitly ([details](docs/data_sources.md#several-price-series-per-file)).
 
 Hourly prices are copied to their four quarter-hours. This keeps one time axis but creates no intra-hour
 information, so values before and after October 2025 are not fully comparable. 2026 is year-to-date (330 delivery

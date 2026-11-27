@@ -29,7 +29,12 @@ every hour, and keeps the original 15-minute values otherwise. In the data used 
 values that equal the arithmetic mean of the four quarter-hour prices (checked on sample hours), not auction
 prices.
 
-**Cross-check.** `bess-arbitrage crosscheck` compares the processed grid with Energy-Charts (Fraunhofer ISE,
+**Cross-check against ENTSO-E.** `bess-arbitrage crosscheck-entsoe` (needs a token) compares every quarter-hour of
+the SMARD grid with ENTSO-E. Result for 2018-12-24 to 2026-11-28: 278,016 quarter-hours, all identical (maximum
+difference 0.00 EUR/MWh), no interval in only one source; both sources lack 2026-11-21
+(`results/tables/entsoe_smard_crosscheck_summary.json`).
+
+**Cross-check against Energy-Charts.** `bess-arbitrage crosscheck` compares the processed grid with Energy-Charts (Fraunhofer ISE,
 `api.energy-charts.info/price`) on the sample days listed in `config.yaml`, including all DST switch days and the
 15-minute transition (`results/tables/source_crosscheck.csv`). Energy-Charts names SMARD as its source, so the
 check verifies this project's parsing, time zones and DST handling rather than the underlying values
