@@ -129,7 +129,8 @@ def parse_entsoe_xml(content: bytes, expected_eic: str | None = None) -> pd.Data
     if _local(root.tag).startswith("Acknowledgement"):
         reason = " ".join(t.text or "" for t in root.iter() if _local(t.tag) == "text")
         if "No matching data" in reason:
-            return pd.DataFrame(columns=["start_utc", "price_eur_mwh", "resolution_min", "series"])
+            return pd.DataFrame(columns=["start_utc", "price_eur_mwh", "resolution_min", "series", "sequence",
+                                     "auction_type"])
         raise DataUnavailableError(f"ENTSO-E returned an acknowledgement instead of data: {reason.strip()}")
 
     rows = []
@@ -142,6 +143,10 @@ def parse_entsoe_xml(content: bytes, expected_eic: str | None = None) -> pd.Data
         if expected_eic and domain and domain != expected_eic:
             raise DataValidationError(f"TimeSeries {series_no} is for area {domain}, expected {expected_eic}")
         curve = _text(series, "curveType") or "A01"
+        # Since the 15-minute go-live, A44 documents can hold several price series for the same area and MTU,
+        # distinguished by a classification sequence. It is kept so that one series can be selected explicitly.
+        sequence = _text(series, "classificationSequence_AttributeInstanceComponent.position") or ""
+        auction_type = _text(series, "auction.type") or ""
         for period in _children(series, "Period"):
             start = pd.Timestamp(_text(period, "timeInterval/start"))
             end = pd.Timestamp(_text(period, "timeInterval/end"))
@@ -162,9 +167,11 @@ def parse_entsoe_xml(content: bytes, expected_eic: str | None = None) -> pd.Data
                 raise DataValidationError(f"Curve type {curve} with missing positions in period starting {start}")
             starts = start + pd.to_timedelta((np.arange(n_positions)) * resolution, unit="min")
             rows.append(pd.DataFrame({"start_utc": starts.tz_convert("UTC"), "price_eur_mwh": prices.to_numpy(),
-                                      "resolution_min": resolution, "series": series_no}))
+                                      "resolution_min": resolution, "series": series_no, "sequence": sequence,
+                                      "auction_type": auction_type}))
     if not rows:
-        return pd.DataFrame(columns=["start_utc", "price_eur_mwh", "resolution_min", "series"])
+        return pd.DataFrame(columns=["start_utc", "price_eur_mwh", "resolution_min", "series", "sequence",
+                                     "auction_type"])
     return pd.concat(rows, ignore_index=True)
 
 
@@ -549,8 +556,17 @@ def collect_records(config: dict, root: Path) -> tuple[pd.DataFrame, list[dict[s
                             "files": len(chunks), "rows": len(quarter_hours),
                             "sha256_of_file_checksums": hashlib.sha256(
                                 "".join(file_sha256(p) for p in chunks).encode()).hexdigest()})
+    wanted_sequence = config["data"].get("entsoe_sequence")
     for path in (sorted((raw_dir / "entsoe").glob("*.xml")) if source == "entsoe" else []):
         frame = parse_entsoe_xml(path.read_bytes(), expected_eic=eic)
+        sequences = sorted(set(frame["sequence"]) - {""})
+        if wanted_sequence is not None:
+            frame = frame[(frame["sequence"] == str(wanted_sequence)) | (frame["sequence"] == "")]
+        elif len(sequences) > 1:
+            raise DataValidationError(
+                f"{path.name} contains price series with classification sequences {sequences}. Run "
+                "'bess-arbitrage inspect-entsoe' to see which series matches the day-ahead auction, then set "
+                "data.entsoe_sequence in config.yaml.")
         frames.append(frame.assign(series=frame["series"].astype(int) + 1000 * len(frames)))
         sources.append({"file": str(path.relative_to(root)), "kind": "entsoe_xml", "rows": len(frame),
                         "sha256": file_sha256(path)})
@@ -570,6 +586,31 @@ def collect_records(config: dict, root: Path) -> tuple[pd.DataFrame, list[dict[s
 def build_grid_for_source(config: dict, root: Path, source: str) -> tuple[pd.DataFrame, ValidationReport]:
     """Validated grid from one raw source (smard, entsoe or manual) without saving it."""
     return _build_window_grid({**config, "data": {**config["data"], "source": source}}, root)
+
+
+def inspect_entsoe_series(config: dict, root: Path, reference: pd.DataFrame | None = None) -> pd.DataFrame:
+    """One row per ENTSO-E raw file x classification sequence x resolution, optionally compared with a grid.
+
+    The comparison uses the reference grid's price at each series' MTU start (for hourly series the first
+    quarter-hour of the hour, which equals the replicated hourly price).
+    """
+    rows = []
+    eic = config["market"]["eic_code"]
+    for path in sorted((root / config["data"]["raw_dir"] / "entsoe").glob("*.xml")):
+        frame = parse_entsoe_xml(path.read_bytes(), expected_eic=eic)
+        for (sequence, auction, resolution), part in frame.groupby(["sequence", "auction_type", "resolution_min"]):
+            row = {"file": path.name, "sequence": sequence or "(none)", "auction_type": auction or "(none)",
+                   "resolution_min": int(resolution), "points": len(part),
+                   "first_utc": str(part["start_utc"].min()), "last_utc": str(part["start_utc"].max())}
+            if reference is not None:
+                ref = reference["price_eur_mwh"].reindex(pd.DatetimeIndex(part["start_utc"]))
+                diff = (part["price_eur_mwh"].to_numpy() - ref.to_numpy())
+                matched = ~np.isnan(diff)
+                row.update({"matched_points": int(matched.sum()),
+                            "mean_abs_diff": float(np.abs(diff[matched]).mean()) if matched.any() else float("nan"),
+                            "max_abs_diff": float(np.abs(diff[matched]).max()) if matched.any() else float("nan")})
+            rows.append(row)
+    return pd.DataFrame(rows)
 
 
 def compare_grids(reference: pd.DataFrame, other: pd.DataFrame, tz: str,

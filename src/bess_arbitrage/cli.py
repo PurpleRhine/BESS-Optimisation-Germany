@@ -4,6 +4,7 @@
     bess-arbitrage build-data             raw files -> validated UTC grid in data/processed
     bess-arbitrage crosscheck             compare the grid with Energy-Charts on sample days
     bess-arbitrage crosscheck-entsoe      compare the SMARD grid with ENTSO-E on every quarter-hour (needs a token)
+    bess-arbitrage inspect-entsoe         list the price series in downloaded ENTSO-E files, compared with SMARD
     bess-arbitrage backtest               base configuration -> tables and figures 1-4
     bess-arbitrage sensitivity            sensitivity runs -> table and figure 5
     bess-arbitrage all                    download, build-data, crosscheck, backtest, sensitivity
@@ -42,6 +43,7 @@ from .data import (  # noqa: E402
     delivery_day_table,
     download_entsoe,
     download_smard,
+    inspect_entsoe_series,
     load_processed_prices,
     year_coverage,
 )
@@ -239,7 +241,8 @@ def command_sensitivity(config: dict, root: Path, years: list[int] | None = None
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="bess-arbitrage", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    commands = ["download", "build-data", "crosscheck", "crosscheck-entsoe", "backtest", "sensitivity", "all"]
+    commands = ["download", "build-data", "crosscheck", "crosscheck-entsoe", "inspect-entsoe", "backtest",
+                "sensitivity", "all"]
     parser.add_argument("command", choices=commands)
     parser.add_argument("--config", default="config.yaml", type=Path)
     parser.add_argument("--root", default=".", type=Path, help="project root (data/ and results/ live here)")
@@ -276,6 +279,13 @@ def main(argv: list[str] | None = None) -> int:
             table.to_csv(tables / "source_crosscheck.csv", index=False, float_format="%.4f")
             print(f"crosscheck: max abs difference {table['max_abs_diff_eur_mwh'].max():.4f} EUR/MWh "
                   f"over {table['matched_points'].sum()} points on {len(table)} days")
+        if args.command == "inspect-entsoe":
+            table = inspect_entsoe_series(config, root, load_processed_prices(config, root))
+            tables = root / config["output"]["tables_dir"]
+            tables.mkdir(parents=True, exist_ok=True)
+            table.to_csv(tables / "entsoe_series_inspection.csv", index=False, float_format="%.4f")
+            with pd.option_context("display.width", 200, "display.max_columns", 20):
+                print(table.to_string(index=False))
         if args.command == "crosscheck-entsoe":
             command_crosscheck_entsoe(config, root, args.refresh)
         if args.command in ("backtest", "all"):
