@@ -1,2 +1,3 @@
 delivery_day,reason
 2026-11-21,incomplete actual prices
+2026-11-28,forecast source day missing or incomplete (weekly_naive)

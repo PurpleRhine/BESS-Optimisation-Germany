@@ -5,6 +5,10 @@
 Changes that make the results more realistic and easier to interpret. Headline numbers changed; the 1.0 values are
 kept below for comparison.
 
+Full years 2019-2025, 1 MW / 2 MWh: perfect foresight **53.7** (1.0: 49.0) and D-7 forecast strategy **42.4**
+(1.0: 37.4) thousand EUR per MW and year, capture rate 79 % (1.0: 76 %). The best fair forecast (mean of the last
+four same weekdays) captures 86 % in the test period.
+
 * **Rolling SoC.** Each delivery day is planned over a two-day horizon (D and D+1) and only D is executed; the
   state of charge is carried across midnight. Release 1.0 forced every day to start and end at 50 %. Both strategies
   share the horizon and the starting SoC. `backtest.mode: daily_neutral` reproduces 1.0.

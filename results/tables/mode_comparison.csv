@@ -1,0 +1,3 @@
+mode,days,full_years,pf_net_eur_per_mw_per_year,fc_net_eur_per_mw_per_year,capture_rate,pf_cycles_per_day,fc_cycles_per_day
+daily_neutral,2557,7,48980.1652,37407.9415,0.7637,1.2979,1.2964
+rolling,2557,7,53718.1803,42384.8511,0.7890,1.2511,1.2502
