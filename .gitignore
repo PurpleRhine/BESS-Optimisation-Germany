@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- BESS Optimisation Germany ---
+# Raw and processed market data are not committed (size, ENTSO-E terms). Results tables/figures are.
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+.DS_Store

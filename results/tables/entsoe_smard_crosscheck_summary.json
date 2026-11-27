@@ -1,0 +1,19 @@
+{
+  "first_common_interval_utc": "2018-12-23 23:00:00+00:00",
+  "last_common_interval_utc": "2026-11-28 22:45:00+00:00",
+  "compared_quarter_hours": 278016,
+  "compared_days": 2896,
+  "max_abs_diff_eur_mwh": 0.0,
+  "quarter_hours_above_tolerance": 0,
+  "tolerance_eur_mwh": 0.005,
+  "quarter_hours_only_in_reference": 0,
+  "quarter_hours_only_in_other": 0,
+  "days_flagged": 0,
+  "reference": "SMARD",
+  "other": "ENTSO-E",
+  "entsoe_files": 9,
+  "entsoe_first_15min_day": "2025-10-01",
+  "entsoe_incomplete_days": [
+    "2026-11-21"
+  ]
+}
