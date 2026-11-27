@@ -22,8 +22,9 @@ data:
                     "2024-03-31", "2024-10-27", "2025-05-11", "2025-09-30", "2025-10-01", "2025-10-26",
                     "2026-03-29", "2026-06-15"]
   entsoe_api_url: https://web-api.tp.entsoe.eu/api
-  entsoe_sequence: null               # ENTSO-E classification sequence to use if a file holds several price series
-                                      # (see 'bess-arbitrage inspect-entsoe'); null = fail if there is more than one
+  entsoe_sequence: 1                  # ENTSO-E classification sequence of the SDAC day-ahead price for DE-LU.
+                                      # Sequence 1 equals SMARD exactly in every year 2018-2026; sequence 2 is a
+                                      # different 15-minute series (see 'bess-arbitrage inspect-entsoe').
   token_env_var: ENTSOE_API_TOKEN     # read from the environment or a local, git-ignored .env file
   request_timeout_s: 120
   grid_minutes: 15                    # common internal resolution; hourly prices are replicated (no new information)

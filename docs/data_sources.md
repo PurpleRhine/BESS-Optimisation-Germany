@@ -49,6 +49,22 @@ independently.
 | Curve type | A03: positions with the same price as the previous one may be omitted and are forward-filled |
 | Terms | ENTSO-E Transparency Platform terms and conditions. Raw data are not redistributed in this repository. |
 
+### Several price series per file
+
+ENTSO-E A44 documents for DE-LU contain two price series, distinguished by
+`classificationSequence_AttributeInstanceComponent.position`:
+
+| Sequence | Resolution | Comparison with SMARD (2018-2026) |
+|---|---|---|
+| 1 | hourly until 2025-09-30, 15 minutes from 2025-10-01 | identical (maximum difference 0.00 EUR/MWh) |
+| 2 | 15 minutes since 2018 | mean absolute difference 7-37 EUR/MWh per year, peaks near 3,000 EUR/MWh |
+
+Sequence 1 is the SDAC day-ahead price and is selected with `data.entsoe_sequence: 1`. The origin of sequence 2
+was not verified; it is a different price series. Without an explicit sequence, the loader stops if a file holds
+more than one. A rule such as "prefer the finest resolution" would have silently picked sequence 2 for
+2018-2025. `bess-arbitrage inspect-entsoe` lists every series per file and its difference to SMARD
+(`results/tables/entsoe_series_inspection.csv`).
+
 ### Getting an API token
 
 1. Register (free) at <https://transparency.entsoe.eu/>.
