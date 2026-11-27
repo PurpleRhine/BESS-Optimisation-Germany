@@ -1,5 +1,7 @@
 # BESS Optimisation Germany: day-ahead arbitrage of a battery in DE-LU
 
+![CI](https://github.com/PurpleRhine/BESS-Optimisation-Germany/actions/workflows/ci.yml/badge.svg) ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)
+
 How much value would a 1 MW / 2 MWh battery have earned from day-ahead arbitrage in the German-Luxembourg bidding
 zone, and which share of a perfect-foresight benchmark can a strictly causal price forecast capture under the same
 technical assumptions?
@@ -28,8 +30,9 @@ delivery days). Prices: SMARD.de, retrieved 2026-11-26.
 
 ![Annual net value](results/figures/01_annual_net_value.png)
 
-Reproduced from one run of `bess-arbitrage all`; configuration, data checksums, software versions and the git commit
-are in [`results/tables/run_metadata.json`](results/tables/run_metadata.json).
+All results come from one run at commit `93bc8f8` with no modified source files (`bess-arbitrage crosscheck`,
+`backtest`, `sensitivity`). Configuration, data checksums and software versions are in
+[`results/tables/run_metadata.json`](results/tables/run_metadata.json).
 
 ## How to reproduce
 
