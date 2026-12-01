@@ -57,6 +57,9 @@ and the sensitivity runs about 10 minutes. Single steps can be run on their own:
 bess-arbitrage backtest
 ```
 
+`examples/one_month_example.py` runs the base case for June 2024 and prints the daily values and the totals for
+the month; it needs the price grid from `download` and `build-data`.
+
 Unit tests and linting:
 
 ```bash
@@ -197,7 +200,7 @@ bess-optimisation-germany/
 │   ├── plots.py                the five result figures
 │   └── cli.py                  command-line entry point (bess-arbitrage)
 ├── tests/                      unit tests on synthetic data
-├── notebooks/                  optional walkthrough
+├── examples/                   one-month example that calls the package
 ├── docs/                       methodology, data sources, limitations
 └── results/                    figures and compact tables from the latest run
 ```
