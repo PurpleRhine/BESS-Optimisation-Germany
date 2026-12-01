@@ -205,3 +205,7 @@ bess-optimisation-germany/
 The code is under the MIT licence ([LICENSE](LICENSE)). The licence does not cover market data: SMARD data are
 published by the Bundesnetzagentur under CC BY 4.0, and ENTSO-E data are subject to the terms of the ENTSO-E
 Transparency Platform. Raw data are not redistributed here.
+
+## How this project was built
+
+Built with AI coding assistance (Claude Code). The research questions, the design decisions and the interpretation of the results are my own. I have reviewed all of the code and the results, and I can explain every part of them.
